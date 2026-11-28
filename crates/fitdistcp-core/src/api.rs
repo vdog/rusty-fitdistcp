@@ -265,7 +265,18 @@ pub fn predict_analytic(
             let m = crate::models::Normal;
             let n = req.y.len() as f64;
             let mu = req.y.iter().sum::<f64>() / n;
-            let sigma = (req.y.iter().map(|v| (v - mu) * (v - mu)).sum::<f64>() / n).sqrt();
+            let constant = req.y.iter().all(|&v| v == req.y[0]);
+            let sigma = if constant {
+                // A constant sample has no finite normal scale MLE. Due to
+                // floating-point summation, the rounded mean need not equal
+                // the repeated input exactly, so direct residual evaluation
+                // can manufacture a tiny positive scale. Keep the degenerate
+                // zero scale so the closed form is rejected instead of being
+                // reported as a converged fit.
+                0.0
+            } else {
+                (req.y.iter().map(|v| (v - mu) * (v - mu)).sum::<f64>() / n).sqrt()
+            };
             let mle = closed_form_mle(&m, &req.y, init, vec![mu, sigma]);
             let integ = DmgsIntegrator::new(m);
             build_analytic_result(
@@ -282,16 +293,20 @@ pub fn predict_analytic(
             let m = crate::models::LogNormal;
             let n = req.y.len() as f64;
             let mu = req.y.iter().map(|v| v.ln()).sum::<f64>() / n;
-            let sigma = (req
-                .y
-                .iter()
-                .map(|v| {
-                    let d = v.ln() - mu;
-                    d * d
-                })
-                .sum::<f64>()
-                / n)
-                .sqrt();
+            let constant = req.y.iter().all(|&v| v == req.y[0]);
+            let sigma = if constant {
+                0.0
+            } else {
+                (req.y
+                    .iter()
+                    .map(|v| {
+                        let d = v.ln() - mu;
+                        d * d
+                    })
+                    .sum::<f64>()
+                    / n)
+                    .sqrt()
+            };
             let mle = closed_form_mle(&m, &req.y, init, vec![mu, sigma]);
             let integ = DmgsIntegrator::new(m);
             build_analytic_result(
@@ -1573,6 +1588,25 @@ mod tests {
         assert!(GenPareto.revert2ml(31.0));
         assert!(GenPareto.revert2ml(30.5));
         assert!(!GenPareto.revert2ml(0.5));
+    }
+
+    #[test]
+    fn constant_normal_sample_is_not_reported_as_converged() {
+        let req = PredictionRequest {
+            y: vec![0.1; 10],
+            x: vec![0.1],
+            p: vec![0.5, 0.9],
+            t: None,
+            t0: None,
+            n0: None,
+            means: None,
+        };
+        let r = predict_analytic(AnalyticModel::Norm, &req, &[0.0, 1.0], false);
+        assert!(
+            !r.convergence.is_converged(),
+            "constant sample incorrectly converged: {:?}",
+            r.ml_params
+        );
     }
 
     // --- Phase 6 (Issue 6): genextreme_p12 ----------------------------------
