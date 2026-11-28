@@ -130,6 +130,247 @@ pub fn fixgevrange(y: &[f64], v1: f64, v2: f64, v3: f64) -> Vec<f64> {
     out
 }
 
+/// Per-observation third derivatives of the GEV log-density.
+///
+/// This is a direct transcription of the reference `gev_logfddd`
+/// (`110c_gev_derivs.R`), row-major `[loc, scale, shape]` in every dimension.
+/// Keeping the reference's generated subexpression order avoids hand-simplification
+/// drift; the transcription is validated against reference-generated fixtures.
+fn gev_logfddd_point(x: f64, v1: f64, v2: f64, v3: f64) -> [f64; 27] {
+    let e1 = x - v1;
+    let e2 = v3 * e1;
+    let e3 = e2 / v2;
+    let e4 = 1.0 + e3;
+    let e5 = 1.0 / v3;
+    let e6 = 1.0 + e5;
+    let e7 = (e4).powf(e5);
+    let e8 = (e3).ln_1p();
+    let e9 = v2 * e4;
+    let e10 = (e4).powf(e6);
+    let e11 = e5 - 1.0;
+    let e12 = (e4).powf(e11);
+    let e13 = 2.0 / v3;
+    let e14 = (e9).powf(2.0);
+    let e15 = 1.0 / e7;
+    let e16 = e12 * e1;
+    let e17 = e16 / v2;
+    let e19 = (e7 * e8) / v3;
+    let e20 = v2 * e10;
+    let e21 = v3 * e6;
+    let e22 = (e4).powf(e13);
+    let e23 = e17 - e19;
+    let e24 = (v2).powf(2.0);
+    let e25 = e5 + 2.0;
+    let e26 = (e20).powf(2.0);
+    let e27 = e21 - e15;
+    let e28 = v3 * e22;
+    let e29 = (v3).powf(2.0);
+    let e30 = e13 - 1.0;
+    let e31 = (e4).powf(e25);
+    let e32 = (e4).powf(e30);
+    let e33 = e9 * e27;
+    let e34 = (v2).powf(3.0);
+    let e35 = e15 - 1.0;
+    let e36 = v2 * v3;
+    let e37 = e6 * e7;
+    let e39 = (e8 / e7) - (v3 * e35);
+    let e40 = e23 / e28;
+    let e41 = e10 * e8;
+    let e42 = e41 / e29;
+    let e43 = e12 * e8;
+    let e44 = (e4).powf(e5 - 2.0);
+    let e45 = e1 / e20;
+    let e46 = 2.0 * ((e33 * e1) / e14);
+    let e47 = e34 * e31;
+    let e49 = (e21 * e7) * e1;
+    let e50 = e40 + 1.0;
+    let e52 = (e37 * e1) / v2;
+    let e53 = e10 - (e49 / v2);
+    let e54 = 2.0 / e7;
+    let e55 = e36 * e4;
+    let e56 = e24 * v3;
+    let e57 = v3 * e32;
+    let e58 = e52 - e42;
+    let e59 = e39 / v3;
+    let e60 = e24 * e10;
+    let e62 = ((e43 + (v3 * e12)) / v3) - (e12 + ((((v3 * e44) * e11) * e1) / v2));
+    let e63 = (e4).powf(e13 - 2.0);
+    let e64 = (e47).powf(2.0);
+    let e65 = (e28).powf(2.0);
+    let e67 = (e1 / e60) + (2.0 * (e33 / e14));
+    let e68 = v3 * e23;
+    let e70 = (e23 * e8) / e57;
+    let e71 = e56 * e4;
+    let e73 = (e62 / e28) + (2.0 * ((e68 * e32) / e65));
+    let e74 = e23 / e22;
+    let e75 = e67 / e14;
+    let e76 = (e4).powf(1.0 + e13);
+    let e77 = e17 + e7;
+    let e78 = e7 + e19;
+    let e81 = (((e54 - 1.0) * e1) / v2) - e70;
+    let e82 = e59 + e15;
+    let e83 = 2.0 * ((e55 * e1) / e14);
+    let e86 = (e8 / e10) - (2.0 * (v3 / e10));
+    let e88 = (v2 * e6) * e4;
+    let e89 = e24 * e4;
+    let e91 = e50 / e9;
+    let e92 = e53 / e26;
+    let e95 = ((((((e44 * e11) * e1) / v2) - (e43 / e29)) * e1) / v2)
+        - (((((e17 - e78) * e8) / v3) + e17) / v3);
+    let e96 = e82 / e14;
+    let e100 = (((e10 * e25) * e1) / v2) - ((e31 * e8) / e29);
+    let e101 = ((2.0 * ((e55 * e27) / e14)) - (1.0 / e20)) / e14;
+    let e102 = (e9).powf(4.0);
+    let e103 = ((v2 * e29) * e4).powf(2.0);
+    let e104 = (e24 * e31).powf(2.0);
+    let e105 = (e71).powf(2.0);
+    let e106 = e27 * e1;
+    let e107 = (e57).powf(2.0);
+    let e109 = (e45 + e21) - e15;
+    let e110 = 1.0 / e22;
+    let e111 = 2.0 * e59;
+    let e112 = v2 * e58;
+    let e113 = e88 * e1;
+    let e114 = v2 * e31;
+    let e115 = e36 * e6;
+    let e116 = e34 * e4;
+    let e119 = ((v3 * e10) * e25) * e1;
+    let e120 = v3 * e63;
+    let e121 = ((e73 / e116) + e75) * e1;
+    let e122 = (e91 - (e106 / e14)) / v2;
+    let e125 = e73 / e89;
+    let e127 = (((e95 / e28)
+        - ((e23 * ((e22 + (2.0 * ((e32 * e1) / v2))) - (2.0 * ((e22 * e8) / v3)))) / e65))
+        / e9)
+        - ((((2.0 + (2.0 * e40)) - e46) * e1) / e14);
+    let e134 = (e50 - e46) / e14;
+    let e135 = e50 / e14;
+    let e136 = ((e37 * e8) + e7) / v3;
+    let e138 = e75 + (((v2 * ((3.0 * e114) - e119)) * e1) / e64);
+    let e139 = e42 + (2.0 * ((((e24 * e58) * e53) * e10) / e26));
+    let e140 = e77 - e7;
+    let e142 = (e35 * e8) / v3;
+    let e143 = (((2.0 * (e1 / (v2 * e7))) + (v3 * e81))
+        - ((((e62 * e8) - (e68 / e4)) / e120) + (2.0 / e12)))
+        / e4;
+    let e144 = e101 + ((((e56 * e10) * e25) * e1) / e64);
+    let e146 = (e86 / v3) + (1.0 / e10);
+    let e147 = e27 / e14;
+    let e148 = ((((v3 * e27) * e1) / e14) - (e109 / e9)) / v2;
+    let e150 = (e45 + (v3 * ((((e74 + 2.0) / v3) + 3.0) - e46))) - e54;
+    let e152 = (1.0 / e29) + (2.0 * (e113 / e14));
+    let e153 = e111 + (((((e29 * e23) * e63) * e30) * e8) / e107);
+    let e154 = 2.0 * (((v2 * e53) * e76) / e26);
+    let e155 = 2.0 * e9;
+    let e156 = e83 - 2.0;
+    let e157 = e8 / e28;
+    let e159 = (e112 * e1) / e26;
+    let e162 = ((e34 * e100) * e1) / e64;
+    let e163 = v3 * ((((e74 + 1.0) / v3) + 2.0) - e46);
+    let e165 = (v3 * e67) / e14;
+    [
+        (v3 * (e101 - ((e20 * e25) / e104))),
+        ((((v3 * ((e54 + (v3 * (e46 - (2.0 + e13)))) - (2.0 * e45))) / e14)
+            - (((e49 / e26) - (2.0 / e20)) / e9))
+            / v2),
+        (-((((e146 / e89)
+            + (v3
+                * (e96
+                    - ((((((2.0 * ((e115 * (e4).powf(1.0 + (3.0 / v3))) / e26))
+                        - (e12 / v2))
+                        * e1)
+                        - e7)
+                        * e6)
+                        / e26))))
+            / v3)
+            + ((e21 * e156) / e14))),
+        (-(e144 - (1.0 / e47))),
+        (-(((((e144 - (2.0 / e47)) * e1) + e148) - e147) / v2)),
+        (-(((((((e86 / ((e34 * v3) * e4))
+            + (v3 * (((((e140 / v2) + e154) * e6) / e26) + ((e36 * e39) / e105))))
+            / v3)
+            - (2.0 * ((e115 * e4) / e102)))
+            * e1)
+            + (e6 / e14))
+            - ((e92 + (e39 / e71)) / v3))),
+        (e125 + (((e45 + e163) - e15) / e14)),
+        ((((e125 + (e150 / e14)) * e1) - e91) / v2),
+        (-(((((((e136 - (e77 * e6)) * e1)
+            + (e112 * ((2.0 * (((e115 * e76) * e1) / e26)) - 1.0)))
+            / e26)
+            + (((e143 + 2.0) - e153) / e55))
+            / v3)
+            - ((((e6 * e156) / e14) + ((v3).powf(3.0) / e103)) * e1))),
+        ((((2.0 * e114) - e119) / e104) - e165),
+        (((((((e92 + (1.0 / e60)) / e9) - e165) * e1) + (e109 / e14)) - e148) / v2),
+        (-((((((e146 / e116) + (((v3 * ((e16 / e24) + e154)) * e6) / e26)) * e1) - e96) / v3)
+            + (((1.0 - e83) * e6) / e14))),
+        e138,
+        (((e138 * e1) + (2.0 * (((((e106 / e9) - 1.0) / v2) + ((e147 + (e1 / e47)) * e1)) / v2)))
+            / v2),
+        (-(((((((e86 * e1) / (((v2).powf(4.0) * v3) * e4))
+            + ((((((v3 * e140) * e6) * e1) / e24)
+                - (2.0 * (((v2 * (e53).powf(2.0)) * e10) / e26)))
+                / e26))
+            - (((v3 * (e155 - e2)) * e39) / e105))
+            / v3)
+            + (2.0 * (e88 / e102)))
+            * e1)),
+        (e121 - e135),
+        (((e121 - (e122 + e135)) * e1) / v2),
+        (-((((((((((e136 + ((e7 - e77) * e6)) * e1) / v2) - e139) / e26)
+            + (((e143 + 1.0) - e153) / e71))
+            / v3)
+            + (2.0 * (e113 / e102)))
+            + (e29 / e103))
+            * e1)),
+        (((e163 - e15) / e14) + ((e24 * e100) / e104)),
+        ((((e150 * e1) / e14) - ((e50 - e159) / e9)) / v2),
+        (-((((((((((e23 * (e110 - (e110 + e157))) + e45) + 2.0) - (e111 + e54)) / e9)
+            + ((v3 * ((e37 / e26) - (1.0 / e14))) * e1))
+            / v3)
+            - ((((((e17 - (e19 + (2.0 * (((e56 * e58) * e76) / e26)))) * e6) + e7) / e26)
+                + e96)
+                * e1))
+            / v3)
+            + (((e6 * (2.0 - e83)) * e1) / e14))),
+        (-(e134 - e162)),
+        (-((((e122 + e134) - e162) * e1) / v2)),
+        (-((((((((((((e23 * (e110 - e157)) + e45) + 1.0) - e82) / e89) - e92) / v3)
+            + (((((((e78 - e17) * e6) - e7) * e1) / v2) - e139) / e26))
+            - (((v2 * e39) * (e9 + e2)) / e105))
+            / v3)
+            + (e152 / e14))
+            * e1)),
+        e127,
+        ((e127 * e1) / v2),
+        (-((((((((((((e32
+            + (v3 * ((((e63 * e30) * e1) / v2) - (2.0 * ((e32 * e8) / e29)))))
+            * e8)
+            / e107)
+            - (2.0 * (e1 / (e36 * e22))))
+            * e23)
+            - (((((e95 * e8) + ((e23 * e1) / e9)) / e120) + ((e81 * e1) / v2)) / e4))
+            / e4)
+            - (((((2.0 * (((((e35 * e1) / v2) - e70) / e4) - e142)) + (2.0 * (e81 / e4)))
+                - (4.0 * e142))
+                / v3)
+                + e159))
+            / v3)
+            + (((v2
+                * (((((((e23 * e6) - (e7 / v3)) * e1) / v2)
+                    - ((((e52 - (((e41 / v3) + (2.0 * e10)) / v3)) * e8)
+                        + ((e7 * e1) / v2))
+                        / v3))
+                    / v3)
+                    - (2.0 * (((e24 * (e58).powf(2.0)) * e10) / e26))))
+                * e1)
+                / e26))
+            / v3)
+            + ((((e152 * e1) / e14) + ((v3 * (e155 + e2)) / e103)) * e1))),
+    ]
+}
+
 /// The generalized extreme value (GEV) distribution model.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct GenExtreme;
@@ -224,13 +465,10 @@ impl GenExtreme {
     ///
     /// **Issue #4:** the guard also reverts for a shape **approaching −1 from
     /// above** (`shape <= -0.96`, via [`crate::models::gev_near_minus_one_shape`]).
-    /// The reference's `optim` never lands in the narrow `(-1, -0.90)` band (on
-    /// the 9 affected hail regions it lands `<= -1` on 8 and at `+0.03` on the
-    /// ninth), but the Rust multi-start does; at such a shape the DMGS `1/fhat`
-    /// term blows up, the CP quantiles leave the support `loc - scale/shape`, and
-    /// the curve goes `NaN`. Reverting to the MLE output reproduces the
-    /// reference's behaviour. This is the GEV analogue of the GPD item-C1 fix;
-    /// see [`crate::models::GEV_NEAR_MINUS_ONE_DELTA`] for the calibration.
+    /// Although Issue #7's analytic third derivatives remove the original
+    /// finite-difference singularity, this conservative guard is retained as a
+    /// numerical safety net in the same regime where the DMGS asymptotic
+    /// expansion is least reliable.
     pub fn revert2ml(&self, shape: f64) -> bool {
         shape.abs() >= 1.0 || crate::models::gev_near_minus_one_shape(shape)
     }
@@ -315,7 +553,15 @@ impl Derivatives for GenExtreme {
     /// would reject valid fits. The relative scale/location guard is the primary
     /// guard (see the plan §7 open question 1 resolution).
     fn valid_params_for(&self, params: &[f64], y: &[f64]) -> bool {
+        // For shape < -1 the GEV likelihood is unbounded as the finite upper
+        // endpoint approaches the sample maximum. Moderate negative shapes are
+        // retained because the reference optimizer can legitimately terminate
+        // there (and then reverts to ML), but an extremely negative shape is a
+        // boundary artifact rather than a meaningful interior fit. Rejecting it
+        // keeps the multi-start from preferring that artifact over the
+        // reference-like local maximum.
         self.valid_params(params)
+            && params[2] >= -2.0
             && crate::models::gev_scale_and_location_ok(params[0], params[1], y)
     }
 
@@ -429,6 +675,28 @@ impl Derivatives for GenExtreme {
                 a
             });
         vec![h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], h[8]]
+    }
+
+    /// Analytic third derivatives (reference `gev_logfddd`, summed over observations).
+    ///
+    /// Row-major `3 × 3 × 3`, index `(i, j, k)` at `i*9 + j*3 + k`. The analytic
+    /// expression matters most for shapes just above −1: finite differencing the
+    /// likelihood there loses accuracy or crosses the finite support boundary,
+    /// which was the source of the Issue #7 CP blow-ups/NaNs.
+    fn third_derivatives(&self, params: &[f64], y: &[f64]) -> Vec<f64> {
+        let v1 = params[0];
+        let v2 = params[1];
+        let v3 = movexiawayfromzero(params[2]);
+        let sums = y.iter().map(|&x| gev_logfddd_point(x, v1, v2, v3)).fold(
+            [0.0_f64; 27],
+            |mut acc, point| {
+                for k in 0..27 {
+                    acc[k] += point[k];
+                }
+                acc
+            },
+        );
+        sums.to_vec()
     }
 }
 

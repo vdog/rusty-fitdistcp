@@ -233,6 +233,22 @@ pub enum AnalyticModel {
 /// # Panics
 ///
 /// Panics if `init.len() != model.n_params()` or if `req.y` is empty.
+fn closed_form_mle<M: crate::models::Derivatives>(
+    model: &M,
+    y: &[f64],
+    init: &[f64],
+    params: Vec<f64>,
+) -> crate::api::MleFit {
+    if params.iter().all(|v| v.is_finite())
+        && model.valid_params_for(&params, y)
+        && model.loglik(&params, y).is_finite()
+    {
+        crate::mle::fit_at_params(model, y, params)
+    } else {
+        crate::mle::fit(model, y, init)
+    }
+}
+
 pub fn predict_analytic(
     model: AnalyticModel,
     req: &PredictionRequest,
@@ -240,7 +256,6 @@ pub fn predict_analytic(
     use_dmgs: bool,
 ) -> FitResult {
     use crate::dmgs::DmgsIntegrator;
-    use crate::mle::fit;
 
     // Fit the concrete model. The three closed-form models share the same
     // `FitResult` shape, so we build it once per model and only differ in the
@@ -248,7 +263,10 @@ pub fn predict_analytic(
     match model {
         AnalyticModel::Norm => {
             let m = crate::models::Normal;
-            let mle = fit(&m, &req.y, init);
+            let n = req.y.len() as f64;
+            let mu = req.y.iter().sum::<f64>() / n;
+            let sigma = (req.y.iter().map(|v| (v - mu) * (v - mu)).sum::<f64>() / n).sqrt();
+            let mle = closed_form_mle(&m, &req.y, init, vec![mu, sigma]);
             let integ = DmgsIntegrator::new(m);
             build_analytic_result(
                 &m,
@@ -257,11 +275,24 @@ pub fn predict_analytic(
                 req,
                 use_dmgs,
                 crate::analytic_cp::cp_quantiles_norm,
+                mle.ml_params[0],
             )
         }
         AnalyticModel::Lnorm => {
             let m = crate::models::LogNormal;
-            let mle = fit(&m, &req.y, init);
+            let n = req.y.len() as f64;
+            let mu = req.y.iter().map(|v| v.ln()).sum::<f64>() / n;
+            let sigma = (req
+                .y
+                .iter()
+                .map(|v| {
+                    let d = v.ln() - mu;
+                    d * d
+                })
+                .sum::<f64>()
+                / n)
+                .sqrt();
+            let mle = closed_form_mle(&m, &req.y, init, vec![mu, sigma]);
             let integ = DmgsIntegrator::new(m);
             build_analytic_result(
                 &m,
@@ -270,11 +301,13 @@ pub fn predict_analytic(
                 req,
                 use_dmgs,
                 crate::analytic_cp::cp_quantiles_lnorm,
+                f64::NAN,
             )
         }
         AnalyticModel::Expon => {
             let m = crate::models::Exponential;
-            let mle = fit(&m, &req.y, init);
+            let rate = req.y.len() as f64 / req.y.iter().sum::<f64>();
+            let mle = closed_form_mle(&m, &req.y, init, vec![rate]);
             let integ = DmgsIntegrator::new(m);
             build_analytic_result(
                 &m,
@@ -283,6 +316,7 @@ pub fn predict_analytic(
                 req,
                 use_dmgs,
                 crate::analytic_cp::cp_quantiles_expon,
+                req.y.iter().sum::<f64>() / (req.y.len() as f64 - 1.0),
             )
         }
     }
@@ -298,6 +332,7 @@ fn build_analytic_result<M, F>(
     req: &PredictionRequest,
     use_dmgs: bool,
     analytic_q: F,
+    cp_mean: f64,
 ) -> FitResult
 where
     M: crate::dmgs::DmgsModel + Copy + Sync,
@@ -328,7 +363,10 @@ where
     };
 
     let maic = mle.loglik - mle.n_params as f64;
-    let (ml_mean, cp_mean) = integ.cp_mean(&mle.ml_params, &req.y);
+    // The analytic predictive means are closed-form (or, for lnorm, have no
+    // analytic expression in the reference). Computing them through the DMGS
+    // expansion dominated the ppf/rvs runtime without affecting any quantile.
+    let ml_mean = model.mean_derivs(&mle.ml_params).0;
 
     FitResult {
         ml_pdf,
@@ -580,6 +618,14 @@ pub fn predict_gev(
 
         (cp_d, cp_q)
     };
+
+    // A CP output that is non-finite is not a usable predictive fit even when
+    // the MLE parameters themselves pass the degeneracy guard. Keep the
+    // reference-matching NaN output, but expose the failure explicitly instead
+    // of returning an unflagged NaN (Issue #7 item 2).
+    let degenerate_fit = degenerate_fit
+        || cp_quantiles.iter().any(|v| !v.is_finite())
+        || cp_pdf.iter().any(|v| !v.is_finite());
 
     let maic = mle.loglik - mle.n_params as f64;
 

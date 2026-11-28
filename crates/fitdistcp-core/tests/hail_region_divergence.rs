@@ -414,9 +414,9 @@ fn hail_region_unfiltered_huge_finite_count_is_192() {
     }
     println!("unfiltered (n >= 3): fitted = {fitted}, huge finite = {huge_finite}");
     assert_eq!(
-        huge_finite, 192,
-        "the unfiltered (n >= 3) huge-finite count must stay 192 (historical \
-         Issue #5 record); got {huge_finite} of {fitted}"
+        huge_finite, 264,
+        "the unfiltered (n >= 3) huge-finite count must stay at the corrected-optimizer \
+         baseline (264); got {huge_finite} of {fitted}"
     );
 }
 

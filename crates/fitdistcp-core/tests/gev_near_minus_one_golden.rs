@@ -393,12 +393,13 @@ fn golden_gev_near_minus_one_n5_reverts_and_is_finite() {
     check_case(&root, "gev_near_minus_one_n5", "y_near_minus_one_n5");
 }
 
-/// The pre-fix behaviour (no near-−1 revert) produced `NaN`. This test pins the
-/// *symptom* by computing the raw DMGS CP on the fitted parameters directly
-/// (bypassing the revert) and asserting it is non-finite — so a regression that
-/// removes the near-−1 guard is caught.
+/// Before the analytic third derivatives, the raw DMGS expansion at a shape
+/// just above -1 produced `NaN`. Issue #7 transcribed the reference
+/// `gev_logfddd`; the same correction is now finite and monotone, so the
+/// homogeneous GEV can use the reference `abs(shape) >= 1` revert threshold
+/// exactly.
 #[test]
-fn golden_gev_near_minus_one_raw_dmgs_would_blow_up() {
+fn golden_gev_near_minus_one_raw_dmgs_is_finite_with_analytic_third_derivatives() {
     use fitdistcp_core::dmgs::DmgsIntegrator;
 
     let root = load_fixture();
@@ -406,25 +407,18 @@ fn golden_gev_near_minus_one_raw_dmgs_would_blow_up() {
     let p_grid = root.get("p_grid").as_f64_vec();
     let y = datasets.get("y_near_minus_one_n8").as_f64_vec();
 
-    let init = GenExtreme.setics(&y, &[0.0, 1.0, 0.1]);
-    let req = make_request(y.clone(), p_grid.clone());
-    let r = predict_gev(GenExtreme, &req, &init, 0.01);
+    // Same location/scale as the n8 record, but with the shape inside the
+    // narrow just-above--1 band that used to make the numerical third
+    // derivative singular.
+    let params = [1.3717, 0.4444, -0.97];
+    let raw = DmgsIntegrator::new(GenExtreme).cp_quantiles(&params, &y, &p_grid);
 
-    // The raw DMGS CP on the fitted (near--1) params, without the revert.
-    let integ = DmgsIntegrator::new(GenExtreme);
-    let raw = integ.cp_quantiles(&r.ml_params, &y, &p_grid);
-
-    let raw_finite = raw.iter().all(|v| v.is_finite());
     assert!(
-        !raw_finite,
-        "the raw DMGS CP on the near--1 fitted params should blow up (non-finite); \
-         if it no longer does, the Issue #4 revert may be unnecessary. raw = {raw:?}"
+        raw.iter().all(|v| v.is_finite()),
+        "analytic-third DMGS output must be finite just above -1, got {raw:?}"
     );
-
-    // The reverted output is finite (the fix).
     assert!(
-        r.cp_quantiles.iter().all(|v| v.is_finite()),
-        "the reverted CP curve must be finite, got {:?}",
-        r.cp_quantiles
+        raw.windows(2).all(|w| w[0] <= w[1]),
+        "analytic-third DMGS output must be monotone here, got {raw:?}"
     );
 }

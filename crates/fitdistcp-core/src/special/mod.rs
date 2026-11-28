@@ -230,8 +230,8 @@ pub fn student_t_cdf(t: f64, nu: f64) -> f64 {
 
 /// The Student-t quantile `F^{-1}(p; ν)` with `ν` degrees of freedom.
 ///
-/// Computed by bisection on [`student_t_cdf`] over a bracket that widens until
-/// it contains the root. The reference uses R's `qt`; bisection to a relative
+/// Computed by Newton iteration on [`student_t_cdf`] from a Cornish-Fisher
+/// expansion, with bisection as a robust fallback. The reference uses R's `qt`; bisection to a relative
 /// tolerance of `1e-12` reproduces it to well within the §7.2 tolerance for the
 /// small `ν = nx - 2` values the `norm_p1` CP path uses.
 ///
@@ -246,10 +246,36 @@ pub fn student_t_quantile(p: f64, nu: f64) -> f64 {
     if p == 0.5 {
         return 0.0;
     }
-    // Symmetry: F(-t) = 1 - F(t). Solve for the **negative** root `s` with
-    // F(s) = min(p, 1-p) < 0.5, then reflect for the upper tail.
+
+    // Newton solve from the accurate Cornish-Fisher expansion. The previous
+    // bisection-only implementation needed roughly 100 evaluations of the
+    // incomplete beta function per quantile and dominated the analytic
+    // norm/lnorm ppf runtime (Issue #7 item 5).
+    let z = crate::models::norm::standard_normal_quantile(p);
+    let z2 = z * z;
+    let mut t = z
+        + (z2 * z + z) / (4.0 * nu)
+        + (5.0 * z2 * z2 * z + 16.0 * z2 * z + 3.0 * z) / (96.0 * nu * nu);
+    let mut converged = false;
+    for _ in 0..8 {
+        let err = student_t_cdf(t, nu) - p;
+        let pdf = student_t_pdf(t, nu);
+        if !err.is_finite() || !pdf.is_finite() || pdf <= 0.0 {
+            break;
+        }
+        let step = err / pdf;
+        t -= step;
+        if step.abs() <= 2e-14 * (1.0 + t.abs()) {
+            converged = true;
+            break;
+        }
+    }
+    if converged && t.is_finite() {
+        return t;
+    }
+
+    // Robust fallback: bisection on the CDF over a widening bracket.
     let target = p.min(1.0 - p);
-    // Bracket [lo, hi] with lo < s < 0; widen lo until F(lo) <= target.
     let mut lo = -1.0;
     while student_t_cdf(lo, nu) > target {
         lo *= 2.0;
