@@ -548,7 +548,7 @@ fn put_logscores<'py>(py: Python<'py>, d: &Bound<'py, PyDict>, r: &FitResult) ->
 
 /// Insert the fit diagnostic flags the R API exposes but the reference-named
 /// Python dicts previously omitted (Issue #7 item 3).
-fn put_fit_flags<'py>(d: &Bound<'py, PyDict>, r: &FitResult) -> PyResult<()> {
+fn put_fit_flags(d: &Bound<'_, PyDict>, r: &FitResult) -> PyResult<()> {
     d.set_item("cp_monotone_clamped", r.cp_monotone_clamped)?;
     d.set_item("degenerate_fit", r.degenerate_fit)?;
     d.set_item("unsupported_record", r.unsupported_record)?;
