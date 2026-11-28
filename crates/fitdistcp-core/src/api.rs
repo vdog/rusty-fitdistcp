@@ -638,9 +638,13 @@ pub fn predict_gev(
     // the MLE parameters themselves pass the degeneracy guard. Keep the
     // reference-matching NaN output, but expose the failure explicitly instead
     // of returning an unflagged NaN (Issue #7 item 2).
+    // Infinite output can be mathematically valid at an unbounded GEV endpoint
+    // (for example the p = 1 quantile is +inf when shape > 0) and must not
+    // condemn an otherwise valid fit. NaN output, by contrast, indicates that
+    // the predictive calculation failed.
     let degenerate_fit = degenerate_fit
-        || cp_quantiles.iter().any(|v| !v.is_finite())
-        || cp_pdf.iter().any(|v| !v.is_finite());
+        || cp_quantiles.iter().any(|v| v.is_nan())
+        || cp_pdf.iter().any(|v| v.is_nan());
 
     let maic = mle.loglik - mle.n_params as f64;
 
@@ -1606,6 +1610,34 @@ mod tests {
             !r.convergence.is_converged(),
             "constant sample incorrectly converged: {:?}",
             r.ml_params
+        );
+    }
+
+    #[test]
+    fn gev_unbounded_endpoint_infinite_quantile_is_not_degenerate() {
+        // A positive-shape GEV has no finite upper endpoint, so the p=1
+        // predictive quantile is legitimately infinite rather than a fit failure.
+        let shape = 1.2;
+        let probs: Vec<f64> = (1..100).map(|i| i as f64 / 100.0).collect();
+        let y: Vec<f64> = probs
+            .iter()
+            .map(|&p| crate::models::GenExtreme.quantile(p, 1.0, 0.7, shape))
+            .collect();
+        let req = PredictionRequest {
+            x: vec![1.0],
+            p: vec![0.5, 1.0],
+            y,
+            t: None,
+            t0: None,
+            n0: None,
+            means: None,
+        };
+        let r = predict_gev(crate::models::GenExtreme, &req, &[1.0, 0.7, 0.1], 1e-4);
+        assert!(r.ml_params[2] > 0.0, "fit shape {:?}", r.ml_params);
+        assert!(r.cp_quantiles[1].is_infinite());
+        assert!(
+            !r.degenerate_fit,
+            "endpoint infinity incorrectly marked degenerate"
         );
     }
 
