@@ -686,7 +686,23 @@ impl Derivatives for GenExtreme {
     fn third_derivatives(&self, params: &[f64], y: &[f64]) -> Vec<f64> {
         let v1 = params[0];
         let v2 = params[1];
-        let v3 = movexiawayfromzero(params[2]);
+        // The generated analytic expressions subtract almost-equal powers of
+        // `1/shape`. At the reference's generic `minxi = 1e-7` nudge this
+        // cancellation is catastrophic in f64 (for example ∂³ℓ/∂shape³ can be
+        // O(1e5) when the true value is O(1)). A slightly larger nudge keeps
+        // the same smooth Gumbel-limit value while avoiding that cancellation;
+        // 1e-4 is small enough that the derivative shift is below 1e-2 for
+        // typical O(1) parameters.
+        let v3n = movexiawayfromzero(params[2]);
+        let v3 = if v3n.abs() < 1e-4 {
+            if v3n >= 0.0 {
+                1e-4
+            } else {
+                -1e-4
+            }
+        } else {
+            v3n
+        };
         let sums = y.iter().map(|&x| gev_logfddd_point(x, v1, v2, v3)).fold(
             [0.0_f64; 27],
             |mut acc, point| {
@@ -836,6 +852,52 @@ mod tests {
         assert!(crate::models::gev_near_minus_one_shape(-0.99));
         assert!(!crate::models::gev_near_minus_one_shape(-0.95));
         assert!(!crate::models::near_minus_one_shape(-0.97));
+    }
+
+    #[test]
+    fn third_derivatives_near_zero_shape_avoid_cancellation() {
+        // High-precision finite-difference reference values at xi = 0 for
+        // y = [0.5, 1.0, 1.5], params [1.0, 0.5, 0.0]. Before the wider nudge,
+        // entries with multiple shape derivatives were catastrophically wrong
+        // (e.g. index 26 was 524288 instead of about -4.365).
+        let y = [0.5, 1.0, 1.5];
+        let got = GenExtreme.third_derivatives(&[1.0, 0.5, 0.0], &y);
+        let expected: [f64; 27] = [
+            -32.68929016031283,
+            84.18179953580955,
+            -29.320186730684604,
+            84.18179953580955,
+            -117.28074703938815,
+            42.36563670392651,
+            -29.320186730684604,
+            42.36563670392651,
+            -13.722400353559657,
+            84.18179953580955,
+            -117.28074703938815,
+            42.36563670392651,
+            -117.28074703938815,
+            231.7582756678483,
+            -47.41108651014055,
+            42.36563670392651,
+            -47.41108651014055,
+            12.864015024472893,
+            -29.320186730684604,
+            42.36563670392651,
+            -13.722400353559657,
+            42.36563670392651,
+            -47.41108651014055,
+            12.864015024472893,
+            -13.722400353559657,
+            12.864015024472893,
+            -4.365414452870833,
+        ];
+        for (i, (&g, &e)) in got.iter().zip(expected.iter()).enumerate() {
+            let tol = 0.02 + 1e-3 * e.abs();
+            assert!(
+                (g - e).abs() <= tol,
+                "third derivative[{i}]: got {g:.12e}, expected {e:.12e}"
+            );
+        }
     }
 
     // --- Issue 2 re-check (item B1): degenerate-fit guard -------------------
