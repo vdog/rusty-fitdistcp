@@ -294,7 +294,13 @@ impl<M: PosteriorDensity + Clone + Sync> PosteriorSampler<M> {
         let mut rng = XorShift64Star::new(self.seed ^ 0xfeed_5eed_cafe_beef);
         samples
             .iter()
-            .map(|th| self.model.quantile(rng.uniform(), th))
+            .map(|th| {
+                if th.iter().all(|v| v.is_finite()) && self.model.valid_params(th) {
+                    self.model.quantile(rng.uniform(), th)
+                } else {
+                    f64::NAN
+                }
+            })
             .collect()
     }
 }
@@ -305,12 +311,16 @@ fn average_over_samples<M: DmgsModel>(
     eval: impl Fn(&M, f64, &[f64]) -> f64,
     model: &M,
 ) -> Vec<f64> {
-    if samples.is_empty() {
+    let valid: Vec<&Vec<f64>> = samples
+        .iter()
+        .filter(|th| th.iter().all(|v| v.is_finite()) && model.valid_params(th))
+        .collect();
+    if valid.is_empty() {
         return vec![f64::NAN; x.len()];
     }
-    let n = samples.len() as f64;
+    let n = valid.len() as f64;
     x.iter()
-        .map(|&xi| samples.iter().map(|th| eval(model, xi, th)).sum::<f64>() / n)
+        .map(|&xi| valid.iter().map(|th| eval(model, xi, th)).sum::<f64>() / n)
         .collect()
 }
 
@@ -745,6 +755,15 @@ mod tests {
         assert_eq!(LogNormal.pdf(-1.0, 0.0, 1.0), 0.0);
         assert_eq!(Exponential.pdf(-1.0, 2.0), 0.0);
         assert_eq!(Exponential.cdf(-1.0, 2.0), 0.0);
+    }
+
+    #[test]
+    fn invalid_posterior_rows_do_not_panic_predictive_cdf() {
+        let samples = vec![vec![f64::NAN, f64::NAN]];
+        let cdf =
+            PosteriorSampler::new(crate::models::Gamma, 29, 2).predictive_cdf(&samples, &[1.0]);
+        assert_eq!(cdf.len(), 1);
+        assert!(cdf[0].is_nan());
     }
 
     #[test]
