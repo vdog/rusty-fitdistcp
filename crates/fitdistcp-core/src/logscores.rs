@@ -341,15 +341,15 @@ impl DiagnosticsLogScores for crate::models::GenExtremeP1 {
 
 impl DiagnosticsLogScores for crate::models::GenExtremeP12 {
     fn diagnostic_logscores(&self, x: &[f64], init: &[f64]) -> LogScores {
-        if self.t1.is_empty() || self.t2.is_empty() {
+        if self.t1.is_empty() && self.t2.is_empty() {
             return logscores(self.clone(), x, init);
         }
         predictor_logscores(
             |i| {
                 let mut t1 = self.t1.clone();
                 let mut t2 = self.t2.clone();
-                let heldout_t1 = t1.remove(i);
-                let heldout_t2 = t2.remove(i);
+                let heldout_t1 = if t1.is_empty() { 0.0 } else { t1.remove(i) };
+                let heldout_t2 = if t2.is_empty() { 0.0 } else { t2.remove(i) };
                 crate::models::GenExtremeP12::new(
                     t1, t2, heldout_t1, heldout_t2, self.n01, self.n02,
                 )
@@ -452,5 +452,19 @@ mod tests {
         let ls = model.diagnostic_logscores(&x, &[0.0, 0.0, 1.0]);
         assert!(ls.ml_oos_logscore.is_nan());
         assert!(ls.cp_oos_logscore.is_nan());
+    }
+    #[test]
+    fn gev_p12_logscores_accept_partially_missing_predictor() {
+        let x = vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+        let model = crate::models::GenExtremeP12::new(
+            vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0],
+            Vec::new(),
+            5.0,
+            0.0,
+            1.0,
+            1.0,
+        );
+        let ls = model.diagnostic_logscores(&x, &[0.0, 0.0, 0.0, 0.0, 0.0]);
+        assert!(ls.ml_oos_logscore.is_finite());
     }
 }
