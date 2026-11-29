@@ -689,22 +689,20 @@ pub fn uniform_analytic_cdfs(y: &[f64], x: &[f64]) -> (Vec<f64>, Vec<f64>) {
     let min = y.iter().copied().fold(f64::INFINITY, f64::min);
     let max = y.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let range = max - min;
-    let fact = range.powf(n - 1.0) * (n - 1.0) / (n + 1.0);
+    let nm1 = n - 1.0;
+    let np1 = n + 1.0;
     let mut ml = Vec::with_capacity(x.len());
     let mut cp = Vec::with_capacity(x.len());
     for &v in x {
         if v <= min {
             ml.push(0.0);
-            cp.push(fact / (n - 1.0) / (max - v).powf(n - 1.0));
+            cp.push((range / (max - v)).powf(nm1) / np1);
         } else if v <= max {
             ml.push((v - min) / range);
-            cp.push(fact * (1.0 / ((n - 1.0) * range.powf(n - 1.0)) + (v - min) / range.powf(n)));
+            cp.push((1.0 + nm1 * (v - min) / range) / np1);
         } else {
             ml.push(1.0);
-            cp.push(
-                fact * ((n + 1.0) / range.powf(n - 1.0) - 1.0 / (v - min).powf(n - 1.0))
-                    / (n - 1.0),
-            );
+            cp.push(1.0 - (range / (v - min)).powf(nm1) / np1);
         }
     }
     (ml, cp)
@@ -724,25 +722,21 @@ pub fn predict_uniform(req: &PredictionRequest) -> FitResult {
     let ml_value = -(y.len() as f64) * range.ln();
     let mean = 0.5 * (min + max);
     let ml_quantiles: Vec<f64> = req.p.iter().map(|&p| min + p * range).collect();
-    let fact1 = range.powf(n - 1.0);
-    let fact = fact1 * (n - 1.0) / (n + 1.0);
-    let ifact = 1.0 / fact;
-    let t1 = 1.0 / (n - 1.0);
-    let t2 = range.powf(n - 1.0);
-    let pp1 = fact * t1 / t2;
-    let pp2 = fact * (t1 / t2 + 1.0 / t2);
+    let nm1 = n - 1.0;
+    let np1 = n + 1.0;
+    // Algebraically cancel the endpoint range powers before exponentiating:
+    // direct evaluation of range^(n-1) overflows for ordinary large samples
+    // even though every posterior predictive quantity is finite.
     let cp_quantiles: Vec<f64> = req
         .p
         .iter()
         .map(|&p| {
-            if p <= pp1 {
-                max - 1.0 / (ifact * p * (n - 1.0)).powf(1.0 / (n - 1.0))
-            } else if p <= pp2 {
-                let t2m = (n - 1.0) * range.powf(n - 1.0);
-                min + range.powf(n) * (ifact * p - 1.0 / t2m)
+            if p <= 1.0 / np1 {
+                max - range / (p * np1).powf(1.0 / nm1)
+            } else if p <= n / np1 {
+                min + range * ((p * np1 - 1.0) / nm1)
             } else {
-                let tt = (n + 1.0) / range.powf(n - 1.0) - (n - 1.0) * ifact * p;
-                min + 1.0 / tt.powf(1.0 / (n - 1.0))
+                min + range / ((1.0 - p) * np1).powf(1.0 / nm1)
             }
         })
         .collect();
@@ -761,7 +755,7 @@ pub fn predict_uniform(req: &PredictionRequest) -> FitResult {
             if amb <= 0.0 {
                 0.0
             } else {
-                range.powf(n - 1.0) / amb.powf(n) * (n - 1.0) / (n + 1.0)
+                ((n - 1.0) * range.ln() - n * amb.ln() + ((n - 1.0) / (n + 1.0)).ln()).exp()
             }
         })
         .collect();

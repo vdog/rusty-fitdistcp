@@ -281,3 +281,32 @@ fn dmgs_expansion_runs_for_location_scale_representatives() {
         );
     }
 }
+
+#[test]
+fn uniform_large_sample_predictions_do_not_overflow() {
+    let y: Vec<f64> = (0..400).map(|i| i as f64 / 399.0 * 10.0).collect();
+    let x = vec![-1.0, 0.0, 5.0, 10.0, 11.0];
+    let req = fitdistcp_core::api::PredictionRequest {
+        y: y.clone(),
+        x: x.clone(),
+        p: vec![0.01, 0.5, 0.99],
+        t: None,
+        t0: None,
+        n0: None,
+        means: None,
+        ru: None,
+    };
+    let r = fitdistcp_core::api::predict_uniform(&req);
+    assert!(r.cp_quantiles.iter().all(|v| v.is_finite()));
+    assert!(
+        (r.cp_quantiles[1] - 5.0).abs() < 1e-12,
+        "median {:?}",
+        r.cp_quantiles
+    );
+    assert!(r.cp_pdf.iter().all(|v| v.is_finite() && *v >= 0.0));
+    let (_ml, cp) = fitdistcp_core::api::uniform_analytic_cdfs(&y, &x);
+    assert!(
+        cp.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)),
+        "cp={cp:?}"
+    );
+}
