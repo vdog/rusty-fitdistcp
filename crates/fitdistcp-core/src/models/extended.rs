@@ -9,6 +9,10 @@
 //! Derivative-heavy log-likelihood quantities intentionally use the core
 //! numerical fallbacks except where a compact closed form is available.
 
+// This file is shared R2 scaffolding: several primitive helpers and the small
+// model macro are intentionally present for families assigned to other branches.
+#![allow(dead_code, unused_macros)]
+
 use crate::models::{sample_mean, sample_std_ddof1, Derivatives};
 use statrs::distribution::ContinuousCDF;
 use statrs::function::gamma::{digamma, gamma, gamma_lr, ln_gamma};

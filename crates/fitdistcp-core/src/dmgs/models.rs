@@ -43,11 +43,12 @@
 
 use crate::dmgs::DmgsModel;
 use crate::models::extended;
+use crate::models::Derivatives;
 use crate::models::{
     Cauchy, CauchyP1, ExpP1, Exponential, FrechetK1, FrechetP2K1, Gamma, GammaScale, GenExtreme,
-    GenExtremeP1, GenExtremeP12, GenPareto, GevK3, GevP1K3, GnormK3, Gumbel, GumbelP1, HalfNormal,
-    LnormP1, LogNormal, LogisP1, Logistic, LstK3, LstP1K3, Normal, NormalP1, ParetoK2, ParetoP1K2,
-    Uniform, Weibull, WeibullP2,
+    GenExtremeP1, GenExtremeP12, GenExtremeP123, GenExtremeP1N, GenPareto, GevK3, GevP1K3, GnormK3,
+    Gumbel, GumbelP1, HalfNormal, LnormP1, LogNormal, LogisP1, Logistic, LstK3, LstP1K3, Normal,
+    NormalP1, NormalP12, ParetoK2, ParetoP1K2, Uniform, Weibull, WeibullP2,
 };
 
 /// The standard-normal density `φ(z) = exp(-z²/2)/√(2π)`.
@@ -362,6 +363,129 @@ impl DmgsModel for NormalP1 {
         let t = self.centered_prediction();
         let muhat0 = params[0] + params[1] * t;
         (muhat0, vec![1.0, t, 0.0], vec![0.0; 9])
+    }
+}
+
+// --- norm_p12 ---------------------------------------------------------------
+
+impl DmgsModel for NormalP12 {
+    fn pdf(&self, x: f64, params: &[f64]) -> f64 {
+        let mu = self.location_prediction(params[0], params[1]);
+        let sigma = self.scale_prediction(params[2], params[3]);
+        let z = (x - mu) / sigma;
+        (-0.5 * z * z - sigma.ln() - 0.5 * (2.0 * std::f64::consts::PI).ln()).exp()
+    }
+
+    fn cdf(&self, x: f64, params: &[f64]) -> f64 {
+        let mu = self.location_prediction(params[0], params[1]);
+        let sigma = self.scale_prediction(params[2], params[3]);
+        0.5 * crate::special::erfc(-(x - mu) / (sigma * std::f64::consts::SQRT_2))
+    }
+
+    fn quantile(&self, p: f64, params: &[f64]) -> f64 {
+        self.location_prediction(params[0], params[1])
+            + self.scale_prediction(params[2], params[3])
+                * crate::models::norm::standard_normal_quantile(p)
+    }
+
+    fn log_prior_slope(&self, _params: &[f64]) -> Vec<f64> {
+        // The reference `norm_p12` uses `lambdad_cp = c(0,0,0,0)`: the scale is
+        // already represented by its log-linear coefficients.
+        vec![0.0; 4]
+    }
+
+    /// Analytic density first derivatives (reference `norm_p12_fd`).
+    fn density_first_derivs(&self, params: &[f64], x: f64) -> Vec<f64> {
+        let t1 = self.centered_prediction1();
+        let t2 = self.centered_prediction2();
+        let mu = self.location_prediction(params[0], params[1]);
+        let sigma = self.scale_prediction(params[2], params[3]);
+        let f = DmgsModel::pdf(self, x, params);
+        let r = x - mu;
+        let s2 = sigma * sigma;
+        let scale_part = r * r / s2 - 1.0;
+        vec![
+            f * r / s2,
+            t1 * f * r / s2,
+            f * scale_part,
+            t2 * f * scale_part,
+        ]
+    }
+
+    /// Analytic density second derivatives (reference `norm_p12_fdd`).
+    fn density_second_derivs(&self, params: &[f64], x: f64) -> Vec<f64> {
+        let t1 = self.centered_prediction1();
+        let t2 = self.centered_prediction2();
+        let q = [1.0, t1, 0.0, 0.0];
+        let h = [0.0, 0.0, 1.0, t2];
+        let mu = self.location_prediction(params[0], params[1]);
+        let sigma = self.scale_prediction(params[2], params[3]);
+        let f = DmgsModel::pdf(self, x, params);
+        let r = x - mu;
+        let s2 = sigma * sigma;
+        let scale_part = r * r / s2 - 1.0;
+        let mut l = [0.0; 4];
+        for i in 0..4 {
+            l[i] = q[i] * r / s2 + h[i] * scale_part;
+        }
+        let mut out = vec![0.0; 16];
+        for i in 0..4 {
+            for j in 0..4 {
+                let hij = -q[i] * q[j] / s2
+                    - 2.0 * r * (q[i] * h[j] + h[i] * q[j]) / s2
+                    - 2.0 * h[i] * h[j] * r * r / s2;
+                out[i * 4 + j] = f * (l[i] * l[j] + hij);
+            }
+        }
+        out
+    }
+
+    /// Analytic CDF first derivatives (reference `norm_p12_pd`).
+    fn cdf_first_derivs(&self, params: &[f64], x: f64) -> Vec<f64> {
+        let t1 = self.centered_prediction1();
+        let t2 = self.centered_prediction2();
+        let mu = self.location_prediction(params[0], params[1]);
+        let sigma = self.scale_prediction(params[2], params[3]);
+        let r = x - mu;
+        let phi = standard_normal_pdf(r / sigma);
+        vec![
+            -phi / sigma,
+            -t1 * phi / sigma,
+            -phi * r / sigma,
+            -t2 * phi * r / sigma,
+        ]
+    }
+
+    /// Analytic CDF second derivatives (reference `norm_p12_pdd`).
+    fn cdf_second_derivs(&self, params: &[f64], x: f64) -> Vec<f64> {
+        let t1 = self.centered_prediction1();
+        let t2 = self.centered_prediction2();
+        let q = [1.0, t1, 0.0, 0.0];
+        let h = [0.0, 0.0, 1.0, t2];
+        let mu = self.location_prediction(params[0], params[1]);
+        let sigma = self.scale_prediction(params[2], params[3]);
+        let r = x - mu;
+        let z = r / sigma;
+        let phi = standard_normal_pdf(z);
+        let mut out = vec![0.0; 16];
+        for i in 0..4 {
+            for j in 0..4 {
+                let a_i = q[i] + r * h[i];
+                let a_j = q[j] + r * h[j];
+                let z_ij = (q[i] * h[j] + q[j] * h[i] + r * h[i] * h[j]) / sigma;
+                out[i * 4 + j] = phi * (-z * a_i * a_j / (sigma * sigma) + z_ij);
+            }
+        }
+        out
+    }
+
+    fn mean_derivs(&self, params: &[f64]) -> (f64, Vec<f64>, Vec<f64>) {
+        let t1 = self.centered_prediction1();
+        (
+            self.location_prediction(params[0], params[1]),
+            vec![1.0, t1, 0.0, 0.0],
+            vec![0.0; 16],
+        )
     }
 }
 
@@ -702,6 +826,169 @@ impl DmgsModel for GenExtremeP1 {
             // (3, 3)
         }
         (ml_mean, meand1, meand2)
+    }
+}
+
+// --- gev_p1n ----------------------------------------------------------------
+
+impl DmgsModel for GenExtremeP1N {
+    fn pdf(&self, x: f64, params: &[f64]) -> f64 {
+        self.logpdf_at(
+            x,
+            self.location_prediction(params),
+            self.scale(params),
+            self.shape(params),
+        )
+        .exp()
+    }
+
+    fn cdf(&self, x: f64, params: &[f64]) -> f64 {
+        self.cdf_at(
+            x,
+            self.location_prediction(params),
+            self.scale(params),
+            self.shape(params),
+        )
+    }
+
+    fn quantile(&self, p: f64, params: &[f64]) -> f64 {
+        self.quantile_at(
+            p,
+            self.location_prediction(params),
+            self.scale(params),
+            self.shape(params),
+        )
+    }
+
+    fn log_prior_slope(&self, params: &[f64]) -> Vec<f64> {
+        // Reference `lambdad_rh_flat`: zero except `-1/sigma` in the scale
+        // component (`nt + 1` in zero-based indexing).
+        let mut out = vec![0.0; self.n_params()];
+        out[self.scale_index()] = -1.0 / self.scale(params);
+        out
+    }
+
+    /// Analytic mean derivatives (reference `gev_p1n_means`).
+    fn mean_derivs(&self, params: &[f64]) -> (f64, Vec<f64>, Vec<f64>) {
+        use crate::special::{digamma, gamma, trigamma};
+        const EULER: f64 = 0.577_215_664_901_532_9;
+        let nt = self.nt();
+        let p = self.n_params();
+        let sigmai = self.scale_index();
+        let xii = self.shape_index();
+        let sigma = params[sigmai];
+        let xi = params[xii];
+        let loc = self.location_prediction(params);
+        let mut d1 = vec![0.0; p];
+        let mut d2 = vec![0.0; p * p];
+        d1[0] = 1.0;
+        for j in 0..nt {
+            d1[j + 1] = self.centered_prediction(j);
+        }
+        let mean;
+        if xi == 0.0 {
+            mean = loc + sigma * EULER;
+            d1[sigmai] = EULER;
+        } else {
+            let g0 = gamma(1.0 - xi);
+            let g1 = g0 * digamma(1.0 - xi);
+            let g2 = (trigamma(1.0 - xi) * g0 * g0 + g1 * g1) / g0;
+            let h = (g0 - 1.0) / xi;
+            let hp = (1.0 - g0 - xi * g1) / (xi * xi);
+            mean = loc + sigma * h;
+            d1[sigmai] = h;
+            d1[xii] = sigma * hp;
+            d2[sigmai * p + xii] = hp;
+            d2[xii * p + sigmai] = hp;
+            d2[xii * p + xii] =
+                sigma * (-2.0 + 2.0 * g0 + 2.0 * xi * g1 + xi * xi * g2) / (xi * xi * xi);
+        }
+        (mean, d1, d2)
+    }
+}
+
+// --- gev_p123 ---------------------------------------------------------------
+
+impl DmgsModel for GenExtremeP123 {
+    fn pdf(&self, x: f64, params: &[f64]) -> f64 {
+        GenExtremeP123::pdf_at(
+            x,
+            self.location_prediction(params[0], params[1]),
+            self.scale_prediction(params[2], params[3]),
+            self.shape_prediction(params[4], params[5]),
+        )
+    }
+
+    fn cdf(&self, x: f64, params: &[f64]) -> f64 {
+        GenExtremeP123::cdf_at(
+            x,
+            self.location_prediction(params[0], params[1]),
+            self.scale_prediction(params[2], params[3]),
+            self.shape_prediction(params[4], params[5]),
+        )
+    }
+
+    fn quantile(&self, p: f64, params: &[f64]) -> f64 {
+        GenExtremeP123::quantile_at(
+            p,
+            self.location_prediction(params[0], params[1]),
+            self.scale_prediction(params[2], params[3]),
+            self.shape_prediction(params[4], params[5]),
+        )
+    }
+
+    fn log_prior_slope(&self, _params: &[f64]) -> Vec<f64> {
+        // Reference `lambdad_cp = matrix(0, 6)`: a flat prior in all six
+        // coefficients, with scale positivity already handled by `exp(...)`.
+        vec![0.0; 6]
+    }
+
+    /// Mean derivatives for the GEV mean evaluated at the prediction point.
+    /// The reference `gev_p123_means` computes the mean itself; the derivative
+    /// arrays follow the same chain rules as `gev_p12_means`, extended to the
+    /// varying-shape coefficients.
+    fn mean_derivs(&self, params: &[f64]) -> (f64, Vec<f64>, Vec<f64>) {
+        use crate::special::{digamma, gamma, trigamma};
+        const EULER: f64 = 0.577_215_664_901_532_9;
+        let t01 = self.centered_prediction1();
+        let t02 = self.centered_prediction2();
+        let t03 = self.centered_prediction3();
+        let loc = self.location_prediction(params[0], params[1]);
+        let sigma = self.scale_prediction(params[2], params[3]);
+        let xi = self.shape_prediction(params[4], params[5]);
+        let mut d1 = vec![0.0; 6];
+        let mut d2 = vec![0.0; 36];
+        d1[0] = 1.0;
+        d1[1] = t01;
+        let mean;
+        if xi == 0.0 {
+            mean = loc + sigma * EULER;
+            d1[2] = sigma * EULER;
+            d1[3] = sigma * EULER * t02;
+        } else {
+            let g0 = gamma(1.0 - xi);
+            let g1 = g0 * digamma(1.0 - xi);
+            let g2 = (trigamma(1.0 - xi) * g0 * g0 + g1 * g1) / g0;
+            let h = (g0 - 1.0) / xi;
+            let hp = (1.0 - g0 - xi * g1) / (xi * xi);
+            let hpp = (-2.0 + 2.0 * g0 + 2.0 * xi * g1 + xi * xi * g2) / (xi * xi * xi);
+            mean = loc + sigma * h;
+            d1[2] = sigma * h;
+            d1[3] = sigma * h * t02;
+            d1[4] = sigma * hp;
+            d1[5] = sigma * hp * t03;
+
+            let u = [0.0, 0.0, 1.0, t02, 0.0, 0.0];
+            let v = [0.0, 0.0, 0.0, 0.0, 1.0, t03];
+            for i in 0..6 {
+                for j in 0..6 {
+                    d2[i * 6 + j] = sigma * h * u[i] * u[j]
+                        + sigma * hp * (u[i] * v[j] + v[i] * u[j])
+                        + sigma * hpp * v[i] * v[j];
+                }
+            }
+        }
+        (mean, d1, d2)
     }
 }
 

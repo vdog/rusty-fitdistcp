@@ -14,9 +14,9 @@ use nalgebra::DMatrix;
 use crate::dmgs::{DmgsModel, Integrator};
 use crate::models::{
     Cauchy, CauchyP1, ExpP1, Exponential, FrechetK1, FrechetP2K1, Gamma, GammaScale, GenExtreme,
-    GenExtremeP1, GenExtremeP12, GenPareto, GevK3, GevP1K3, GnormK3, Gumbel, GumbelP1, HalfNormal,
-    LnormP1, LogNormal, LogisP1, Logistic, LstK3, LstP1K3, Normal, NormalP1, ParetoK2, ParetoP1K2,
-    Uniform, Weibull, WeibullP2,
+    GenExtremeP1, GenExtremeP12, GenExtremeP123, GenExtremeP1N, GenPareto, GevK3, GevP1K3, GnormK3,
+    Gumbel, GumbelP1, HalfNormal, LnormP1, LogNormal, LogisP1, Logistic, LstK3, LstP1K3, Normal,
+    NormalP1, NormalP12, ParetoK2, ParetoP1K2, Uniform, Weibull, WeibullP2,
 };
 
 /// xorshift64* generator, chosen so posterior sampling adds no crate dependency.
@@ -168,6 +168,39 @@ impl PosteriorDensity for GenExtremeP1 {
     }
 }
 
+impl PosteriorDensity for GenExtremeP1N {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        positive_log_prior(params, &[self.scale_index()])
+    }
+
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![self.scale_index()]
+    }
+
+    fn posterior_is_proper(&self, y: &[f64]) -> bool {
+        // Conservative structural guard. All location slopes enter the same
+        // mean equation, so this model needs a full-rank joint predictor design
+        // (unlike models whose predictors enter separate parameter equations).
+        let nt = self.nt();
+        if self.t.iter().any(|tj| tj.len() != y.len())
+            || y.len() < nt + 4
+            || !self
+                .t
+                .iter()
+                .flat_map(|tj| tj.iter())
+                .chain(y.iter())
+                .all(|v| v.is_finite())
+        {
+            return false;
+        }
+        if !self.predictor_design_full_rank() {
+            return false;
+        }
+        let rss = self.location_residual_rss(y);
+        rss.is_finite() && rss > 0.0
+    }
+}
+
 impl PosteriorDensity for GenExtremeP12 {
     fn posterior_log_prior(&self, _params: &[f64]) -> f64 {
         // The reference `gev_p12_logf` uses the likelihood with a flat adjustment:
@@ -201,6 +234,47 @@ impl PosteriorDensity for GenExtremeP12 {
             return false;
         }
         !crate::models::exactly_linear_in(&self.t1, y)
+    }
+}
+
+impl PosteriorDensity for GenExtremeP123 {
+    fn posterior_log_prior(&self, _params: &[f64]) -> f64 {
+        // Reference `gev_p123_logf` is the likelihood with a flat adjustment;
+        // scale positivity is guaranteed by its exp(log-scale) parameterization.
+        0.0
+    }
+
+    fn posterior_is_proper(&self, y: &[f64]) -> bool {
+        // Conservative structural guard for the six-parameter regression. Each
+        // predictor is checked separately because t1, t2, and t3 enter the
+        // location, log-scale, and shape equations respectively; their mutual
+        // collinearity is not itself a defect. A zero location residual leaves
+        // the scale unidentified.
+        if self.t1.is_empty()
+            || self.t2.is_empty()
+            || self.t3.is_empty()
+            || self.t1.len() != y.len()
+            || self.t2.len() != y.len()
+            || self.t3.len() != y.len()
+            || y.len() <= 6
+            || !self
+                .t1
+                .iter()
+                .chain(self.t2.iter())
+                .chain(self.t3.iter())
+                .chain(y.iter())
+                .all(|v| v.is_finite())
+        {
+            return false;
+        }
+        if crate::models::centered_sum_of_squares(&self.t1) <= 0.0
+            || crate::models::centered_sum_of_squares(&self.t2) <= 0.0
+            || crate::models::centered_sum_of_squares(&self.t3) <= 0.0
+        {
+            return false;
+        }
+        let rss = self.location_residual_rss(y);
+        rss.is_finite() && rss > 0.0
     }
 }
 
@@ -313,6 +387,43 @@ impl PosteriorDensity for GevP1K3 {
             return false;
         }
         !crate::models::exactly_linear_in(&self.t, y)
+    }
+}
+
+impl PosteriorDensity for NormalP12 {
+    fn posterior_log_prior(&self, _params: &[f64]) -> f64 {
+        // The reference `norm_p12_logf` is the likelihood with a flat adjustment;
+        // scale positivity is guaranteed by its exp(log-scale) parameterization.
+        0.0
+    }
+
+    fn posterior_is_proper(&self, y: &[f64]) -> bool {
+        // Conservative structural guard. The four-parameter heteroscedastic
+        // regression needs more observations than parameters, nonzero variation
+        // in each predictor separately (the two enter different parameter
+        // equations, so no joint collinearity test), and a nonzero location-fit
+        // residual sum of squares.
+        if self.t1.is_empty()
+            || self.t2.is_empty()
+            || self.t1.len() != y.len()
+            || self.t2.len() != y.len()
+            || y.len() <= 4
+            || !self
+                .t1
+                .iter()
+                .chain(self.t2.iter())
+                .chain(y.iter())
+                .all(|v| v.is_finite())
+        {
+            return false;
+        }
+        if crate::models::centered_sum_of_squares(&self.t1) <= 0.0
+            || crate::models::centered_sum_of_squares(&self.t2) <= 0.0
+        {
+            return false;
+        }
+        let rss = self.location_residual_rss(y);
+        rss.is_finite() && rss > 0.0
     }
 }
 
