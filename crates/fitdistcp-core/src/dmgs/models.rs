@@ -746,8 +746,9 @@ impl DmgsModel for GenExtremeP12 {
         loc + (sigma / shape) * ((-p.ln()).powf(-shape) - 1.0)
     }
     fn log_prior_slope(&self, _params: &[f64]) -> Vec<f64> {
-        // The reference `qgev_p12_cp` uses a flat CP prior adjustment:
-        // `lambdad_cp = matrix(0, 5)`. Unlike `gev_p1`, the scale is already
+        // Reference citation: `fitdistcp/R/154a_gev_p12.R`, `qgev_p12_cp`,
+        // sets `lambdad_cp = matrix(0, 5)` before every `dmgs(...)` call.
+        // Unlike `gev_p1`, the scale is already
         // parameterized as a log-linear predictor, so no right-Haar `1/sigma`
         // term enters the DMGS correction.
         vec![0.0; 5]
