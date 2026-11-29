@@ -2,15 +2,16 @@
 % Please edit documentation in R/extendr-wrappers.R
 \name{tgpd_k1_cp}
 \alias{tgpd_k1_cp}
-\title{GPD posterior theta samples (reference \code{tgpd_k1_cp}; RUST — Phase 2).}
+\title{GPD posterior theta samples (reference \code{tgpd_k1_cp}; RUST posterior sampling).}
 \usage{
 tgpd_k1_cp(n, x)
 }
 \arguments{
-\item{n}{Integer scalar: the number of random deviates to generate.}
+\item{n}{Integer scalar: the number of random deviates or posterior samples
+to generate.}
 
 \item{x}{Numeric vector of observations (the data the model is fitted to).}
 }
 \description{
-GPD posterior theta samples (reference \code{tgpd_k1_cp}; RUST — Phase 2).
+GPD posterior theta samples (reference \code{tgpd_k1_cp}; RUST posterior sampling).
 }

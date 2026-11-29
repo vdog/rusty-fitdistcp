@@ -173,6 +173,7 @@ fn prediction_point_shifts_quantiles() {
         t0: None,
         n0: None,
         means: None,
+        ru: None,
     };
     let m1 = NormalP1::new(t.clone(), 0.4, 10.0);
     let m2 = NormalP1::new(t, 5.0, 10.0);
@@ -207,6 +208,7 @@ fn norm_p1_analytic_cp_matches_reference() {
         t0: None,
         n0: None,
         means: None,
+        ru: None,
     };
     let r = predict_norm_p1(&m, &req);
 
@@ -293,6 +295,7 @@ fn norm_p1_cp_quantiles_differ_from_ml() {
         t0: None,
         n0: None,
         means: None,
+        ru: None,
     };
     let r = predict_norm_p1(&m, &req);
     assert!((r.cp_quantiles[0] - r.ml_quantiles[0]).abs() > 1e-3);

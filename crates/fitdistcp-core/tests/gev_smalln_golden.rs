@@ -323,6 +323,7 @@ fn run_predict_gev(y: &[f64], p_grid: &[f64]) -> fitdistcp_core::api::FitResult 
         t0: None,
         n0: None,
         means: None,
+        ru: None,
     };
     // The reference `gev_setics` seeds the optimizer; the Rust `fit` uses the
     // same heuristic internally, so a generic init is fine here.

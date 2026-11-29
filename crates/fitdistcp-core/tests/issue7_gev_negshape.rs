@@ -20,6 +20,7 @@ fn request() -> PredictionRequest {
         t0: None,
         n0: None,
         means: None,
+        ru: None,
     }
 }
 

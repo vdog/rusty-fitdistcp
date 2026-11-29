@@ -36,6 +36,7 @@ pub use reltest::{reltest, reltest_seeded, RelModel, RelTestResult, DEFAULT_RELT
 // A7: reference utility helpers (`maket0`, `make_maic`).
 pub use utils::{make_maic, maket0, Maket0Error};
 // Re-export the interface traits defined in the module skeleton.
+pub use dmgs::sampling::{theta_samples, PosteriorDensity, PosteriorSampler};
 pub use dmgs::{dmgs_cp_pdf, dmgs_cp_quantiles, DmgsIntegrator, DmgsModel, Integrator};
 // Derivative interface + analytic-first / numerical-fallback machinery (§4.1).
 pub use models::{

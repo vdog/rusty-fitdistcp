@@ -180,6 +180,7 @@ fn gev_reliability() -> (Reliability, Reliability) {
             t0: None,
             n0: None,
             means: None,
+            ru: None,
         };
         let fit = predict_gev(model, &req, &[loc, scale, shape], 0.01);
         if !fit.is_converged() {
@@ -244,6 +245,7 @@ fn gpd_reliability() -> (Reliability, Reliability) {
             t0: None,
             n0: None,
             means: None,
+            ru: None,
         };
         let fit = predict(model, &req, &[scale, shape]);
         if !fit.is_converged() {

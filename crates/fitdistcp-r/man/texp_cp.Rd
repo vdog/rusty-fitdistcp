@@ -2,15 +2,16 @@
 % Please edit documentation in R/extendr-wrappers.R
 \name{texp_cp}
 \alias{texp_cp}
-\title{Exponential posterior theta samples (reference \code{texp_cp}; RUST — Phase 2).}
+\title{Exponential posterior theta samples (reference \code{texp_cp}; RUST posterior sampling).}
 \usage{
 texp_cp(n, x)
 }
 \arguments{
-\item{n}{Integer scalar: the number of random deviates to generate.}
+\item{n}{Integer scalar: the number of random deviates or posterior samples
+to generate.}
 
 \item{x}{Numeric vector of observations (the data the model is fitted to).}
 }
 \description{
-Exponential posterior theta samples (reference \code{texp_cp}; RUST — Phase 2).
+Exponential posterior theta samples (reference \code{texp_cp}; RUST posterior sampling).
 }

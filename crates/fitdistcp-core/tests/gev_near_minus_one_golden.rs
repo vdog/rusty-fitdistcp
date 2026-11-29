@@ -295,6 +295,7 @@ fn make_request(y: Vec<f64>, p: Vec<f64>) -> PredictionRequest {
         t0: None,
         n0: None,
         means: None,
+        ru: None,
     }
 }
 

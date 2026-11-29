@@ -1,0 +1,628 @@
+//! Seeded posterior sampling by the generalized ratio-of-uniforms method.
+//!
+//! This is a Rust port of the algorithm used by the reference through Paul
+//! Northrop's `rust` R package: mode relocation, Hessian rotation, construction
+//! of the ratio-of-uniforms bounding rectangle, and rejection sampling with
+//! `r = 1/2`. The implementation is deterministic because it uses the small
+//! dependency-free xorshift64* generator below rather than a process-global RNG.
+
+use nalgebra::DMatrix;
+
+use crate::dmgs::{DmgsModel, Integrator};
+use crate::models::{
+    Exponential, Gamma, GammaScale, GenExtreme, GenExtremeP1, GenExtremeP12, GenPareto, Gumbel,
+    LogNormal, Normal, NormalP1, Weibull,
+};
+
+/// xorshift64* generator, chosen so posterior sampling adds no crate dependency.
+///
+/// The generator has a 64-bit state and 53 bits of uniform output precision.
+/// It is not cryptographic; it is used only as a reproducible Monte-Carlo stream.
+#[derive(Debug, Clone, Copy)]
+pub struct XorShift64Star {
+    state: u64,
+}
+
+impl XorShift64Star {
+    pub fn new(seed: u64) -> Self {
+        Self {
+            state: seed ^ 0x9e37_79b9_7f4a_7c15,
+        }
+    }
+
+    #[inline]
+    fn next_u64(&mut self) -> u64 {
+        let mut x = self.state;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.state = x;
+        x.wrapping_mul(2_685_821_657_736_338_717)
+    }
+
+    /// Uniform on `(0, 1)`, avoiding the exact endpoints.
+    #[inline]
+    pub fn uniform(&mut self) -> f64 {
+        let u = ((self.next_u64() >> 11) as f64) * (1.0 / ((1_u64 << 53) as f64));
+        u.clamp(f64::MIN_POSITIVE, 1.0 - f64::EPSILON)
+    }
+}
+
+/// Model-specific log-prior adjustment used by the reference `*_logf` targets.
+///
+/// The value is added to the model log-likelihood. Implementations return
+/// `-inf` outside the prior's positive parameter support.
+pub trait PosteriorDensity: DmgsModel {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64;
+}
+
+fn positive_log_prior(params: &[f64], indexes: &[usize]) -> f64 {
+    let mut out = 0.0;
+    for &i in indexes {
+        if !(params[i].is_finite() && params[i] > 0.0) {
+            return f64::NEG_INFINITY;
+        }
+        out -= params[i].ln();
+    }
+    out
+}
+
+fn scale2_prior(params: &[f64]) -> f64 {
+    positive_log_prior(params, &[1])
+}
+
+impl PosteriorDensity for Normal {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        scale2_prior(params)
+    }
+}
+
+impl PosteriorDensity for LogNormal {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        scale2_prior(params)
+    }
+}
+
+impl PosteriorDensity for Gumbel {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        scale2_prior(params)
+    }
+}
+
+impl PosteriorDensity for GenExtreme {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        scale2_prior(params)
+    }
+}
+
+impl PosteriorDensity for GenExtremeP1 {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        positive_log_prior(params, &[2])
+    }
+}
+
+impl PosteriorDensity for GenExtremeP12 {
+    fn posterior_log_prior(&self, _params: &[f64]) -> f64 {
+        // The reference `gev_p12_logf` uses the likelihood with a flat adjustment:
+        // scale positivity is already guaranteed by its exp(log-scale) parameterization.
+        0.0
+    }
+}
+
+impl PosteriorDensity for NormalP1 {
+    fn posterior_log_prior(&self, _params: &[f64]) -> f64 {
+        // The reference `norm_p1_logf` uses a flat adjustment.
+        0.0
+    }
+}
+
+impl PosteriorDensity for GenPareto {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        positive_log_prior(params, &[0])
+    }
+}
+
+impl PosteriorDensity for Weibull {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        positive_log_prior(params, &[0, 1])
+    }
+}
+
+impl PosteriorDensity for Gamma {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        positive_log_prior(params, &[0, 1])
+    }
+}
+
+impl PosteriorDensity for GammaScale {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        positive_log_prior(params, &[0, 1])
+    }
+}
+
+impl PosteriorDensity for Exponential {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        positive_log_prior(params, &[0])
+    }
+}
+
+/// Seeded posterior sampler.
+///
+/// `params` passed to [`PosteriorSampler::sample`] are the initial point for
+/// the mode optimization (normally the MLE); they are not treated as the exact
+/// posterior mode.
+#[derive(Debug, Clone, Copy)]
+pub struct PosteriorSampler<M> {
+    model: M,
+    seed: u64,
+    nsamples: usize,
+}
+
+impl<M> PosteriorSampler<M> {
+    pub fn new(model: M, seed: u64, nsamples: usize) -> Self {
+        Self {
+            model,
+            seed,
+            nsamples,
+        }
+    }
+
+    pub fn model(&self) -> &M {
+        &self.model
+    }
+
+    pub fn seed(&self) -> u64 {
+        self.seed
+    }
+
+    pub fn nsamples(&self) -> usize {
+        self.nsamples
+    }
+}
+
+impl<M: PosteriorDensity + Clone + Sync> PosteriorSampler<M> {
+    /// Draw accepted parameter vectors from the model posterior.
+    pub fn sample(&self, params: &[f64], y: &[f64]) -> Vec<Vec<f64>> {
+        let model = self.model.clone();
+        let logpost = |theta: &[f64]| {
+            if !theta.iter().all(|v| v.is_finite()) {
+                return f64::NEG_INFINITY;
+            }
+            let ll = model.loglik(theta, y);
+            if !ll.is_finite() {
+                return f64::NEG_INFINITY;
+            }
+            let lp = model.posterior_log_prior(theta);
+            if !lp.is_finite() {
+                return f64::NEG_INFINITY;
+            }
+            ll + lp
+        };
+        ratio_of_uniforms(&logpost, params, self.nsamples, self.seed)
+    }
+
+    /// Monte-Carlo predictive density at `x` from already-drawn `samples`.
+    pub fn predictive_pdf(&self, samples: &[Vec<f64>], x: &[f64]) -> Vec<f64> {
+        average_over_samples(samples, x, |m, xi, th| m.pdf(xi, th), &self.model)
+    }
+
+    /// Monte-Carlo predictive CDF at `x` from already-drawn `samples`.
+    pub fn predictive_cdf(&self, samples: &[Vec<f64>], x: &[f64]) -> Vec<f64> {
+        average_over_samples(samples, x, |m, xi, th| m.cdf(xi, th), &self.model)
+    }
+
+    /// Draw predictive deviates by inverse transformation, one per theta sample.
+    ///
+    /// This is distributionally equivalent to the reference's conditional random
+    /// deviates while keeping the whole core path deterministic for a given seed.
+    pub fn predictive_deviates(&self, samples: &[Vec<f64>]) -> Vec<f64> {
+        let mut rng = XorShift64Star::new(self.seed ^ 0xfeed_5eed_cafe_beef);
+        samples
+            .iter()
+            .map(|th| self.model.quantile(rng.uniform(), th))
+            .collect()
+    }
+}
+
+fn average_over_samples<M: DmgsModel>(
+    samples: &[Vec<f64>],
+    x: &[f64],
+    eval: impl Fn(&M, f64, &[f64]) -> f64,
+    model: &M,
+) -> Vec<f64> {
+    if samples.is_empty() {
+        return vec![f64::NAN; x.len()];
+    }
+    let n = samples.len() as f64;
+    x.iter()
+        .map(|&xi| samples.iter().map(|th| eval(model, xi, th)).sum::<f64>() / n)
+        .collect()
+}
+
+impl<M: PosteriorDensity + Clone + Sync> Integrator for PosteriorSampler<M> {
+    fn integrate(&self, params: &[f64], y: &[f64], x: &[f64]) -> Vec<f64> {
+        let samples = self.sample(params, y);
+        self.predictive_pdf(&samples, x)
+    }
+}
+
+/// Draw theta samples for one model behind a single core entry point.
+pub fn theta_samples<M: PosteriorDensity + Clone + Sync>(
+    model: M,
+    params: &[f64],
+    y: &[f64],
+    nsamples: usize,
+    seed: u64,
+) -> Vec<Vec<f64>> {
+    PosteriorSampler::new(model, seed, nsamples).sample(params, y)
+}
+
+const BIG_OBJECTIVE: f64 = 1e100;
+
+fn sanitize(value: f64) -> f64 {
+    if value.is_finite() {
+        value
+    } else {
+        BIG_OBJECTIVE
+    }
+}
+
+/// Nelder-Mead minimization, sufficient for the low-dimensional smooth-ish
+/// objectives used by the reference R implementation (`optim` Nelder-Mead).
+fn nelder_mead(
+    objective: &impl Fn(&[f64]) -> f64,
+    init: &[f64],
+    initial_step: f64,
+    max_iter: usize,
+) -> (Vec<f64>, f64) {
+    let d = init.len();
+    let mut simplex: Vec<Vec<f64>> = Vec::with_capacity(d + 1);
+    simplex.push(init.to_vec());
+    for i in 0..d {
+        let mut x = init.to_vec();
+        let step = initial_step * x[i].abs().max(1.0);
+        x[i] += step;
+        simplex.push(x);
+    }
+    let mut values: Vec<f64> = simplex.iter().map(|x| sanitize(objective(x))).collect();
+
+    for _ in 0..max_iter {
+        let mut order: Vec<usize> = (0..=d).collect();
+        order.sort_by(|&a, &b| values[a].total_cmp(&values[b]));
+        simplex = order.iter().map(|&i| simplex[i].clone()).collect();
+        values = order.iter().map(|&i| values[i]).collect();
+
+        let fspread = (values[d] - values[0]).abs();
+        let xspread = (0..d)
+            .map(|j| {
+                let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+                for x in &simplex {
+                    lo = lo.min(x[j]);
+                    hi = hi.max(x[j]);
+                }
+                hi - lo
+            })
+            .fold(0.0_f64, f64::max);
+        if fspread <= 1e-8 * (1.0 + values[0].abs()) && xspread <= 1e-6 {
+            break;
+        }
+
+        let centroid: Vec<f64> = (0..d)
+            .map(|j| simplex[..d].iter().map(|x| x[j]).sum::<f64>() / d as f64)
+            .collect();
+        let worst = &simplex[d];
+        let reflected: Vec<f64> = (0..d)
+            .map(|j| centroid[j] + (centroid[j] - worst[j]))
+            .collect();
+        let fr = sanitize(objective(&reflected));
+
+        if fr < values[0] {
+            let expanded: Vec<f64> = (0..d)
+                .map(|j| centroid[j] + 2.0 * (reflected[j] - centroid[j]))
+                .collect();
+            let fe = sanitize(objective(&expanded));
+            if fe < fr {
+                simplex[d] = expanded;
+                values[d] = fe;
+            } else {
+                simplex[d] = reflected;
+                values[d] = fr;
+            }
+            continue;
+        }
+
+        if fr < values[d - 1] {
+            simplex[d] = reflected;
+            values[d] = fr;
+            continue;
+        }
+
+        if fr < values[d] {
+            let contracted: Vec<f64> = (0..d)
+                .map(|j| centroid[j] + 0.5 * (reflected[j] - centroid[j]))
+                .collect();
+            let fc = sanitize(objective(&contracted));
+            if fc <= fr {
+                simplex[d] = contracted;
+                values[d] = fc;
+                continue;
+            }
+        } else {
+            let contracted: Vec<f64> = (0..d)
+                .map(|j| centroid[j] + 0.5 * (worst[j] - centroid[j]))
+                .collect();
+            let fc = sanitize(objective(&contracted));
+            if fc < values[d] {
+                simplex[d] = contracted;
+                values[d] = fc;
+                continue;
+            }
+        }
+
+        // Shrink towards the best point.
+        let best = simplex[0].clone();
+        for i in 1..=d {
+            for (j, bij) in best.iter().enumerate() {
+                simplex[i][j] = bij + 0.5 * (simplex[i][j] - bij);
+            }
+            values[i] = sanitize(objective(&simplex[i]));
+        }
+    }
+
+    let best_i = values
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| a.total_cmp(b))
+        .map(|(i, _)| i)
+        .unwrap_or(0);
+    (simplex[best_i].clone(), values[best_i])
+}
+
+fn numerical_hessian(logpost: impl Fn(&[f64]) -> f64, x: &[f64], scale: f64) -> DMatrix<f64> {
+    let d = x.len();
+    let mut h = DMatrix::<f64>::zeros(d, d);
+    let f0 = -logpost(x);
+    for i in 0..d {
+        let hi = 1e-4 * (1.0 + x[i].abs());
+        let mut xp = x.to_vec();
+        let mut xm = x.to_vec();
+        xp[i] += hi;
+        xm[i] -= hi;
+        h[(i, i)] = ((-logpost(&xp)) - 2.0 * f0 + (-logpost(&xm))) / (hi * hi);
+        for j in (i + 1)..d {
+            let hj = 1e-4 * (1.0 + x[j].abs());
+            let mut xpp = x.to_vec();
+            let mut xpm = x.to_vec();
+            let mut xmp = x.to_vec();
+            let mut xmm = x.to_vec();
+            xpp[i] += hi;
+            xpp[j] += hj;
+            xpm[i] += hi;
+            xpm[j] -= hj;
+            xmp[i] -= hi;
+            xmp[j] += hj;
+            xmm[i] -= hi;
+            xmm[j] -= hj;
+            let v = ((-logpost(&xpp)) - (-logpost(&xpm)) - (-logpost(&xmp)) + (-logpost(&xmm)))
+                / (4.0 * hi * hj);
+            h[(i, j)] = v;
+            h[(j, i)] = v;
+        }
+    }
+    h * scale
+}
+
+fn rotation_matrix(logpost: impl Fn(&[f64]) -> f64, mode: &[f64]) -> DMatrix<f64> {
+    let d = mode.len();
+    if d == 1 {
+        return DMatrix::<f64>::identity(1, 1);
+    }
+    let h = numerical_hessian(logpost, mode, 1.0);
+    if let Some(chol) = h.cholesky() {
+        if let Some(inv_l) = chol.l().try_inverse() {
+            let det = inv_l.determinant();
+            if det.is_finite() && det > 0.0 {
+                return inv_l / det.powf(1.0 / d as f64);
+            }
+        }
+    }
+    DMatrix::<f64>::identity(d, d)
+}
+
+fn rho_to_theta(mode: &[f64], rot: &DMatrix<f64>, rho: &[f64]) -> Vec<f64> {
+    let d = rho.len();
+    (0..d)
+        .map(|j| mode[j] + (0..d).map(|i| rho[i] * rot[(i, j)]).sum::<f64>())
+        .collect()
+}
+
+fn ratio_of_uniforms(
+    logpost: &impl Fn(&[f64]) -> f64,
+    init: &[f64],
+    nsamples: usize,
+    seed: u64,
+) -> Vec<Vec<f64>> {
+    let d = init.len();
+    if nsamples == 0 {
+        return Vec::new();
+    }
+
+    // Find the posterior mode. The objective is negative log posterior; the
+    // division by (d*r+1) in the reference is a positive constant and is omitted.
+    let neglog = |theta: &[f64]| {
+        let v = logpost(theta);
+        if v.is_finite() {
+            -v
+        } else {
+            BIG_OBJECTIVE
+        }
+    };
+    let (mut mode, mut mode_neg) = nelder_mead(&neglog, init, 0.03, 600 * d.max(1));
+    if !mode_neg.is_finite() || mode_neg >= BIG_OBJECTIVE || !logpost(&mode).is_finite() {
+        mode = init.to_vec();
+        mode_neg = neglog(&mode);
+    }
+    let _ = mode_neg;
+    let max_logpost = logpost(&mode);
+
+    let rot = rotation_matrix(logpost, &mode);
+    let logf_rho = |rho: &[f64]| {
+        if !rho.iter().all(|v| v.is_finite()) {
+            return f64::NEG_INFINITY;
+        }
+        let theta = rho_to_theta(&mode, &rot, rho);
+        logpost(&theta) - max_logpost
+    };
+
+    // Estimate marginal widths from the Hessian diagonal. These are only a
+    // fallback for pathological optimizer failures, but keep the rectangle finite.
+    let hess = numerical_hessian(logpost, &mode, 1.0);
+    let fallback_widths: Vec<f64> = (0..d)
+        .map(|i| {
+            if hess[(i, i)] > 0.0 && hess[(i, i)].is_finite() {
+                4.0 / hess[(i, i)].sqrt()
+            } else {
+                1.0
+            }
+        })
+        .collect();
+
+    let r = 0.5;
+    let power = r / (d as f64 * r + 1.0);
+    let mut lower = vec![0.0; d];
+    let mut upper = vec![0.0; d];
+
+    for j in 0..d {
+        let lower_obj = |rho: &[f64]| {
+            if rho[j] > 0.0 {
+                return BIG_OBJECTIVE;
+            }
+            if rho[j] == 0.0 {
+                return 0.0;
+            }
+            let lf = logf_rho(rho);
+            if !lf.is_finite() {
+                return BIG_OBJECTIVE;
+            }
+            rho[j] * (power * lf).exp()
+        };
+        let mut init_lo = vec![0.0; d];
+        init_lo[j] = -0.05 * fallback_widths[j].max(0.05);
+        let (_, lo_val) = nelder_mead(&lower_obj, &init_lo, 0.5, 500 * d.max(1));
+        lower[j] = if lo_val < 0.0 && lo_val.is_finite() {
+            lo_val
+        } else {
+            -fallback_widths[j]
+        };
+
+        let upper_obj = |rho: &[f64]| {
+            if rho[j] < 0.0 {
+                return BIG_OBJECTIVE;
+            }
+            if rho[j] == 0.0 {
+                return 0.0;
+            }
+            let lf = logf_rho(rho);
+            if !lf.is_finite() {
+                return BIG_OBJECTIVE;
+            }
+            -rho[j] * (power * lf).exp()
+        };
+        let mut init_hi = vec![0.0; d];
+        init_hi[j] = 0.05 * fallback_widths[j].max(0.05);
+        let (_, hi_val) = nelder_mead(&upper_obj, &init_hi, 0.5, 500 * d.max(1));
+        upper[j] = if hi_val < 0.0 && hi_val.is_finite() {
+            -hi_val
+        } else {
+            fallback_widths[j]
+        };
+
+        if !(lower[j].is_finite() && lower[j] < 0.0) {
+            lower[j] = -fallback_widths[j].max(1e-3);
+        }
+        if !(upper[j].is_finite() && upper[j] > 0.0) {
+            upper[j] = fallback_widths[j].max(1e-3);
+        }
+    }
+
+    let mut rng = XorShift64Star::new(seed);
+    let dr1 = d as f64 * r + 1.0;
+    let widths: Vec<f64> = upper.iter().zip(&lower).map(|(u, l)| u - l).collect();
+    let mut out = Vec::with_capacity(nsamples);
+    let max_trials = (nsamples.max(1) * 10_000).max(100_000);
+    let mut trials = 0usize;
+    while out.len() < nsamples && trials < max_trials {
+        trials += 1;
+        let u = rng.uniform();
+        let vs: Vec<f64> = (0..d)
+            .map(|j| lower[j] + widths[j] * rng.uniform())
+            .collect();
+        let ur = u.powf(r);
+        let rho: Vec<f64> = vs.iter().map(|v| v / ur).collect();
+        let lf = logf_rho(&rho);
+        if dr1 * u.ln() < lf {
+            out.push(rho_to_theta(&mode, &rot, &rho));
+        }
+    }
+
+    // A well-formed rectangle is expected to accept long before this point. If a
+    // pathological posterior defeats it, repeat the posterior mode rather than
+    // returning a short vector whose length violates the public API contract.
+    while out.len() < nsamples {
+        out.push(mode.clone());
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{Normal, Weibull};
+
+    fn normal_data() -> Vec<f64> {
+        vec![
+            0.3, -1.2, 2.4, 0.9, -0.5, 1.7, -2.1, 0.0, 1.1, -0.8, 0.4, 1.3,
+        ]
+    }
+
+    #[test]
+    fn same_seed_reproduces_draws() {
+        let y = normal_data();
+        let s = PosteriorSampler::new(Normal, 42, 50);
+        let a = s.sample(&[0.2, 1.2], &y);
+        let b = s.sample(&[0.2, 1.2], &y);
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn different_seed_changes_draws() {
+        let y = normal_data();
+        let a = PosteriorSampler::new(Normal, 42, 50).sample(&[0.2, 1.2], &y);
+        let b = PosteriorSampler::new(Normal, 43, 50).sample(&[0.2, 1.2], &y);
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn normal_draws_are_finite_positive_scale_and_centered() {
+        let y = normal_data();
+        let samples = PosteriorSampler::new(Normal, 7, 500).sample(&[0.2, 1.2], &y);
+        assert_eq!(samples.len(), 500);
+        for th in &samples {
+            assert_eq!(th.len(), 2);
+            assert!(th.iter().all(|v| v.is_finite()));
+            assert!(th[1] > 0.0);
+        }
+        let mean_mu = samples.iter().map(|th| th[0]).sum::<f64>() / samples.len() as f64;
+        let mean_sigma = samples.iter().map(|th| th[1]).sum::<f64>() / samples.len() as f64;
+        assert!((mean_mu - 0.2).abs() < 0.35, "mean mu {mean_mu}");
+        assert!((mean_sigma - 1.2).abs() < 0.8, "mean sigma {mean_sigma}");
+    }
+
+    #[test]
+    fn weibull_draws_stay_positive() {
+        let y = vec![0.4, 1.8, 0.9, 3.1, 0.6, 2.4, 1.1, 0.8, 4.0, 1.5];
+        let samples = PosteriorSampler::new(Weibull, 11, 200).sample(&[1.2, 1.5], &y);
+        assert_eq!(samples.len(), 200);
+        assert!(samples.iter().all(|th| th[0] > 0.0 && th[1] > 0.0));
+    }
+}

@@ -573,6 +573,17 @@ support (`pgev` saturates at 1 and `qgev(1)` is `+inf`), so the test asserts the
 key, its length, and that the finite entries are finite rather than that every
 entry is finite.
 
+### 3.8 Monte-Carlo posterior sampling
+
+`ru_golden` compares ratio-of-uniforms posterior output against the reference
+using Monte-Carlo-aware tolerances. `ru_quantiles` start at `rtol = 5e-2` with a
+small absolute floor; density/CDF comparisons use similarly widened mixed
+tolerances. Raw samples are never compared: the reference uses R's global RNG,
+where the port intentionally uses an explicit deterministic seed, so only
+predictive Monte-Carlo means and theta-sample summary statistics
+(mean/sd/q10/q50/q90) are compared.
+
+
 ---
 
 ## 4. Documented legitimate differences

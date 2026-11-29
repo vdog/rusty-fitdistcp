@@ -221,11 +221,29 @@ test_that("qgev_cp is robust on short records (Issue 3)", {
   }
 })
 
-test_that("t***_cp RUST placeholders return the reference placeholder", {
+test_that("t***_cp returns finite deterministic theta samples", {
   x <- c(0.3, -1.2, 2.4, 0.9, -0.5, 1.7, -2.1, 0.0, 1.1, -0.8)
-  expect_equal(tnorm_cp(10, x)$theta_samples, "rust not selected")
-  expect_equal(texp_cp(10, abs(x))$theta_samples, "rust not selected")
-  expect_equal(tgumbel_cp(10, x)$theta_samples, "rust not selected")
+  th <- tnorm_cp("rust", 10, x)$theta_samples
+  expect_equal(dim(th), c(10, 2))
+  expect_true(all(is.finite(th)))
+  expect_equal(th, tnorm_cp("rust", 10, x)$theta_samples)
+  expect_equal(dim(texp_cp(10, abs(x))$theta_samples), c(10, 1))
+  expect_equal(dim(tgumbel_cp(10, x)$theta_samples), c(10, 2))
+})
+
+test_that("ru fields are placeholders when rust=FALSE and numeric when rust=TRUE", {
+  x <- c(0.3, -1.2, 2.4, 0.9, -0.5, 1.7, -2.1, 0.0, 1.1, -0.8)
+  q0 <- qnorm_cp(x, c(0.5))
+  expect_equal(q0$ru_quantiles, "rust not selected")
+  q1 <- qnorm_cp(x, c(0.5), rust = TRUE, nrust = 20)
+  expect_true(is.numeric(q1$ru_quantiles))
+  expect_true(all(is.finite(q1$ru_quantiles)))
+  d1 <- dnorm_cp(x, x[1:2], rust = TRUE, nrust = 20)
+  expect_true(is.numeric(d1$ru_pdf))
+  p1 <- pnorm_cp(x, x[1:2], rust = TRUE, nrust = 20)
+  expect_true(is.numeric(p1$ru_cdf))
+  r1 <- rnorm_cp(5, x, rust = TRUE)
+  expect_length(r1$ru_deviates, 5)
 })
 
 test_that("small-n flag is surfaced through the GEV CP path", {
@@ -710,4 +728,26 @@ test_that("qgev_p1_cp errors when both t0 and n0 are supplied (E1)", {
     qgev_p1_cp(x, t, t0 = 0.5, n0 = 10, p = p),
     "Only one of t0 or n0 must be specified"
   )
+})
+
+test_that("qgev_p12_cp matches the golden fixture predictor transforms", {
+  skip_if_not_installed("jsonlite")
+  fixture <- jsonlite::read_json(testthat::test_path("..", "..", "..", "..", "tests", "golden", "gev_p12_golden.json"), simplifyVector = TRUE)
+  for (case in fixture$cases) {
+    q <- qgev_p12_cp(
+      case$dataset, case$t1, case$t2,
+      t01 = if (length(case$t01) == 0) NA else case$t01,
+      t02 = if (length(case$t02) == 0) NA else case$t02,
+      n01 = if (length(case$n01) == 0) NA else case$n01,
+      n02 = if (length(case$n02) == 0) NA else case$n02,
+      p = case$probabilities
+    )
+    expect_true(all(c("predictedparameter", "adjustedx", "ml_max", "revert2ml") %in% names(q)))
+    expect_lt(max(abs(q$ml_params - case$ml_params)), 3e-4)
+    expect_lt(max(abs(q$predictedparameter - case$predictedparameter)), 1e-4)
+    expect_lt(max(abs(q$adjustedx - case$adjustedx)), 1e-4)
+    expect_lt(max(abs(q$cp_quantiles - case$cp_quantiles)), 1e-3)
+    expect_lt(abs(q$ml_max - case$ml_max), 1e-4)
+    expect_identical(q$revert2ml, case$revert2ml)
+  }
 })

@@ -66,6 +66,19 @@ pub struct MleFit {
     pub start: Vec<f64>,
 }
 
+/// Configuration for posterior sampling (Phase 2).
+///
+/// `None` on [`PredictionRequest::ru`] preserves the pre-Phase-2 output exactly.
+/// `seed` is explicit so every core and binding test is reproducible without a
+/// process-global RNG.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RuConfig {
+    /// Number of accepted posterior samples / predictive deviates.
+    pub nsamples: usize,
+    /// Seed for the dependency-free xorshift64* stream.
+    pub seed: u64,
+}
+
 /// Full result of a calibrated-prior (CP) prediction, shared by both bindings.
 ///
 /// Mirrors the §5.1/§5.2 return fields: MLE and CP predictive densities and
@@ -182,6 +195,20 @@ pub struct FitResult {
     /// It is `false` for every model other than the plain GEV
     /// ([`predict_gev`]) and for GEV records inside the supported regime.
     pub unsupported_record: bool,
+    /// Empirical Hazen quantiles of the posterior predictive deviates
+    /// (`ru_quantiles`). `None` when posterior sampling was not requested.
+    pub ru_quantiles: Option<Vec<f64>>,
+    /// Monte-Carlo posterior predictive density (`ru_pdf`).
+    pub ru_pdf: Option<Vec<f64>>,
+    /// Monte-Carlo posterior predictive CDF (`ru_cdf`).
+    pub ru_cdf: Option<Vec<f64>>,
+    /// One inverse-CDF predictive deviate per accepted theta sample
+    /// (`ru_deviates`).
+    pub ru_deviates: Option<Vec<f64>>,
+    /// Accepted posterior parameter draws, row-major (`theta_samples`).
+    pub theta_samples: Option<Vec<Vec<f64>>>,
+    /// Number of posterior samples requested/generated (`ru_nsamples`).
+    pub ru_nsamples: Option<usize>,
 }
 
 /// The minimum number of non-zero years below which a GEV record is flagged
@@ -196,6 +223,26 @@ impl FitResult {
     /// Convenience predicate: `true` only when the underlying fit converged.
     pub fn is_converged(&self) -> bool {
         self.convergence.is_converged()
+    }
+
+    /// Add posterior-sampling output when [`PredictionRequest::ru`] is set.
+    pub fn with_ru<M: crate::dmgs::sampling::PosteriorDensity + Clone + Sync>(
+        mut self,
+        model: &M,
+        req: &PredictionRequest,
+        mle_params: &[f64],
+        decenter_location: Option<f64>,
+        decenter_scale: Option<f64>,
+    ) -> Self {
+        add_ru_output(
+            &mut self,
+            model,
+            req,
+            mle_params,
+            decenter_location,
+            decenter_scale,
+        );
+        self
     }
 }
 
@@ -360,7 +407,7 @@ fn build_analytic_result<M, F>(
     cp_mean: f64,
 ) -> FitResult
 where
-    M: crate::dmgs::DmgsModel + Copy + Sync,
+    M: crate::dmgs::DmgsModel + crate::dmgs::sampling::PosteriorDensity + Copy + Sync,
     F: Fn(&[f64], &[f64], &[f64]) -> Vec<f64>,
 {
     use crate::dmgs::DmgsModel;
@@ -422,7 +469,83 @@ where
         degenerate_fit: false,
         // Issue #5: the unsupported-record flag is GEV-only.
         unsupported_record: false,
+        ru_quantiles: None,
+        ru_pdf: None,
+        ru_cdf: None,
+        ru_deviates: None,
+        theta_samples: None,
+        ru_nsamples: None,
     }
+    .with_ru(model, req, &mle.ml_params, None, None)
+}
+
+/// Hazen plotting-position quantile used by the reference `makeq`.
+fn hazen_quantile(sorted: &[f64], p: f64) -> f64 {
+    let n = sorted.len();
+    if n == 0 {
+        return f64::NAN;
+    }
+    let lambda = n as f64 * p + 0.5;
+    if lambda <= 1.0 {
+        return sorted[0];
+    }
+    if lambda >= n as f64 {
+        return sorted[n - 1];
+    }
+    let a = lambda.floor() as usize;
+    let eps = lambda - a as f64;
+    (1.0 - eps) * sorted[a - 1] + eps * sorted[a]
+}
+
+/// Populate the posterior-sampling fields of a [`FitResult`].
+///
+/// Predictor models are sampled in their centered coefficients (the
+/// parameterization used by `model`) and the returned `theta_samples` rows are
+/// then decentered to match the reference's raw-predictor coefficients. The
+/// predictive density/CDF/quantiles are evaluated before that reporting
+/// transformation.
+fn add_ru_output<M: crate::dmgs::sampling::PosteriorDensity + Clone + Sync>(
+    result: &mut FitResult,
+    model: &M,
+    req: &PredictionRequest,
+    mle_params: &[f64],
+    decenter_location: Option<f64>,
+    decenter_scale: Option<f64>,
+) {
+    let Some(cfg) = req.ru else {
+        return;
+    };
+    let sampler =
+        crate::dmgs::sampling::PosteriorSampler::new(model.clone(), cfg.seed, cfg.nsamples);
+    let centered = sampler.sample(mle_params, &req.y);
+    let ru_pdf = sampler.predictive_pdf(&centered, &req.x);
+    let ru_cdf = sampler.predictive_cdf(&centered, &req.x);
+    let deviates = sampler.predictive_deviates(&centered);
+    let mut sorted = deviates.clone();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let ru_quantiles = req
+        .p
+        .iter()
+        .map(|&pi| hazen_quantile(&sorted, pi))
+        .collect();
+    let theta_samples = centered
+        .into_iter()
+        .map(|mut th| {
+            if let Some(mean_t) = decenter_location {
+                th[0] -= th[1] * mean_t;
+            }
+            if let Some(mean_t2) = decenter_scale {
+                th[2] -= th[3] * mean_t2;
+            }
+            th
+        })
+        .collect();
+    result.ru_pdf = Some(ru_pdf);
+    result.ru_cdf = Some(ru_cdf);
+    result.ru_deviates = Some(deviates);
+    result.ru_quantiles = Some(ru_quantiles);
+    result.theta_samples = Some(theta_samples);
+    result.ru_nsamples = Some(cfg.nsamples);
 }
 
 /// Fit a model by maximum likelihood and build the full CP prediction result.
@@ -448,7 +571,9 @@ where
 /// # Panics
 ///
 /// Panics if `init.len() != model.n_params()` or if `req.y` is empty.
-pub fn predict<M: crate::dmgs::DmgsModel + Copy + Sync>(
+pub fn predict<
+    M: crate::dmgs::DmgsModel + crate::dmgs::sampling::PosteriorDensity + Copy + Sync,
+>(
     model: M,
     req: &PredictionRequest,
     init: &[f64],
@@ -513,7 +638,14 @@ pub fn predict<M: crate::dmgs::DmgsModel + Copy + Sync>(
         degenerate_fit: false,
         // Issue #5: the unsupported-record flag is GEV-only.
         unsupported_record: false,
+        ru_quantiles: None,
+        ru_pdf: None,
+        ru_cdf: None,
+        ru_deviates: None,
+        theta_samples: None,
+        ru_nsamples: None,
     }
+    .with_ru(&model, req, &mle.ml_params, None, None)
 }
 
 /// Fit a **GEV** model and build the CP prediction result, applying the
@@ -691,7 +823,14 @@ pub fn predict_gev(
         cp_monotone_clamped,
         degenerate_fit,
         unsupported_record,
+        ru_quantiles: None,
+        ru_pdf: None,
+        ru_cdf: None,
+        ru_deviates: None,
+        theta_samples: None,
+        ru_nsamples: None,
     }
+    .with_ru(&model, req, &mle.ml_params, None, None)
 }
 
 /// Fit a **GPD** model and build the CP prediction result, applying the
@@ -813,7 +952,14 @@ pub fn predict_gpd(
         degenerate_fit: false,
         // Issue #5: the unsupported-record flag is GEV-only.
         unsupported_record: false,
+        ru_quantiles: None,
+        ru_pdf: None,
+        ru_cdf: None,
+        ru_deviates: None,
+        theta_samples: None,
+        ru_nsamples: None,
     }
+    .with_ru(&model, req, &mle.ml_params, None, None)
 }
 
 /// Fit a **gamma** model and build the CP prediction result, computing the DMGS
@@ -899,7 +1045,14 @@ pub fn predict_gamma(req: &PredictionRequest, init: &[f64]) -> FitResult {
         degenerate_fit: false,
         // Issue #5: the unsupported-record flag is GEV-only.
         unsupported_record: false,
+        ru_quantiles: None,
+        ru_pdf: None,
+        ru_cdf: None,
+        ru_deviates: None,
+        theta_samples: None,
+        ru_nsamples: None,
     }
+    .with_ru(&GammaScale, req, &scale_params, None, None)
 }
 
 /// Full result of a `norm_p1` (normal-with-predictor) CP prediction.
@@ -946,6 +1099,13 @@ pub struct NormP1Result {
     /// predictive mean is also the location `muhat0` (reference `norm.py`:
     /// `rh_mean = v1hat`).
     pub cp_mean: f64,
+    /// Posterior-sampling fields, matching [`FitResult`].
+    pub ru_quantiles: Option<Vec<f64>>,
+    pub ru_pdf: Option<Vec<f64>>,
+    pub ru_cdf: Option<Vec<f64>>,
+    pub ru_deviates: Option<Vec<f64>>,
+    pub theta_samples: Option<Vec<Vec<f64>>>,
+    pub ru_nsamples: Option<usize>,
 }
 
 /// Fit a `norm_p1` model and build the **analytic** CP prediction result.
@@ -1063,8 +1223,8 @@ pub fn predict_norm_p1(model: &crate::models::NormalP1, req: &PredictionRequest)
         })
         .sum();
 
-    NormP1Result {
-        ml_params,
+    let mut result = NormP1Result {
+        ml_params: ml_params.clone(),
         ml_quantiles,
         cp_quantiles,
         ml_pdf,
@@ -1081,7 +1241,42 @@ pub fn predict_norm_p1(model: &crate::models::NormalP1, req: &PredictionRequest)
         // `ml_mean = v1hat`, `rh_mean = v1hat`).
         ml_mean: muhat0,
         cp_mean: muhat0,
+        ru_quantiles: None,
+        ru_pdf: None,
+        ru_cdf: None,
+        ru_deviates: None,
+        theta_samples: None,
+        ru_nsamples: None,
+    };
+
+    if let Some(cfg) = req.ru {
+        let sampler =
+            crate::dmgs::sampling::PosteriorSampler::new(model.clone(), cfg.seed, cfg.nsamples);
+        let centered = sampler.sample(&ml_params, y);
+        result.ru_pdf = Some(sampler.predictive_pdf(&centered, &req.x));
+        result.ru_cdf = Some(sampler.predictive_cdf(&centered, &req.x));
+        let deviates = sampler.predictive_deviates(&centered);
+        let mut sorted = deviates.clone();
+        sorted.sort_by(|a, b| a.total_cmp(b));
+        result.ru_quantiles = Some(
+            req.p
+                .iter()
+                .map(|&pi| hazen_quantile(&sorted, pi))
+                .collect(),
+        );
+        result.ru_deviates = Some(deviates);
+        result.theta_samples = Some(
+            centered
+                .into_iter()
+                .map(|mut th| {
+                    th[0] -= th[1] * mean_t;
+                    th
+                })
+                .collect(),
+        );
+        result.ru_nsamples = Some(cfg.nsamples);
     }
+    result
 }
 
 /// Normal CDF at `x` with mean `mu` and sd `sigma` (helper for `predict_norm_p1`).
@@ -1174,7 +1369,14 @@ pub fn predict_gev_p1(
         degenerate_fit: false,
         // Issue #5: the unsupported-record flag is GEV-only.
         unsupported_record: false,
+        ru_quantiles: None,
+        ru_pdf: None,
+        ru_cdf: None,
+        ru_deviates: None,
+        theta_samples: None,
+        ru_nsamples: None,
     }
+    .with_ru(model, req, &mle.ml_params, Some(model.mean_t()), None)
 }
 
 /// Fit a **GEV-with-two-predictors** (`genextreme_p12`) model and build the CP
@@ -1263,7 +1465,20 @@ pub fn predict_gev_p12(
         degenerate_fit: false,
         // Issue #5: the unsupported-record flag is GEV-only.
         unsupported_record: false,
+        ru_quantiles: None,
+        ru_pdf: None,
+        ru_cdf: None,
+        ru_deviates: None,
+        theta_samples: None,
+        ru_nsamples: None,
     }
+    .with_ru(
+        model,
+        req,
+        &mle.ml_params,
+        Some(model.mean_t1()),
+        Some(model.mean_t2()),
+    )
 }
 
 /// Inputs for a prediction request, shared by both bindings (§5.2).
@@ -1287,6 +1502,9 @@ pub struct PredictionRequest {
     pub n0: Option<f64>,
     /// Optional prior means (`means`) for the CP expansion.
     pub means: Option<Vec<f64>>,
+    /// Optional posterior-sampling request. `None` is byte-compatible with the
+    /// pre-Phase-2 output because every `ru_*` field then remains `None`.
+    pub ru: Option<RuConfig>,
 }
 
 #[cfg(test)]
@@ -1305,6 +1523,7 @@ mod tests {
             t0: None,
             n0: None,
             means: None,
+            ru: None,
         };
         let r = predict(Normal, &req, &[0.0, 1.0]);
         assert!(r.is_converged());
@@ -1337,6 +1556,7 @@ mod tests {
             t0: None,
             n0: None,
             means: None,
+            ru: None,
         };
         let r = predict(Normal, &req, &[0.0, 1.0]);
         let mean = y.iter().sum::<f64>() / y.len() as f64;
@@ -1360,6 +1580,7 @@ mod tests {
             t0: None,
             n0: None,
             means: None,
+            ru: None,
         };
         let r = predict_gev(GenExtreme, &req, &[1.4, 0.3, -0.1], 0.01);
         assert!(r.ml_mean.is_finite(), "ml_mean {}", r.ml_mean);
@@ -1368,6 +1589,52 @@ mod tests {
             "cp_mean {}",
             r.cp_mean
         );
+    }
+
+    #[test]
+    fn ru_output_is_populated_deterministically() {
+        use crate::models::Normal;
+        let y = vec![
+            0.3, -1.2, 2.4, 0.9, -0.5, 1.7, -2.1, 0.0, 1.1, -0.8, 0.4, 1.3,
+        ];
+        let req = PredictionRequest {
+            y,
+            x: vec![-1.0, 0.0, 1.0],
+            p: vec![0.1, 0.5, 0.9],
+            t: None,
+            t0: None,
+            n0: None,
+            means: None,
+            ru: Some(RuConfig {
+                nsamples: 200,
+                seed: 123,
+            }),
+        };
+        let a = predict(Normal, &req, &[0.0, 1.0]);
+        let b = predict(Normal, &req, &[0.0, 1.0]);
+        assert_eq!(a.theta_samples, b.theta_samples);
+        let th = a.theta_samples.as_ref().expect("theta samples");
+        assert_eq!(th.len(), 200);
+        assert!(th.iter().all(|row| row.len() == 2));
+        assert_eq!(a.ru_pdf.as_ref().unwrap().len(), 3);
+        assert_eq!(a.ru_cdf.as_ref().unwrap().len(), 3);
+        assert_eq!(a.ru_quantiles.as_ref().unwrap().len(), 3);
+        assert_eq!(a.ru_deviates.as_ref().unwrap().len(), 200);
+        assert_eq!(a.ru_nsamples, Some(200));
+        assert!(a
+            .ru_pdf
+            .as_ref()
+            .unwrap()
+            .iter()
+            .all(|v| v.is_finite() && *v >= 0.0));
+        assert!(a
+            .ru_cdf
+            .as_ref()
+            .unwrap()
+            .iter()
+            .all(|v| (0.0..=1.0).contains(v)));
+        assert!(a.ru_quantiles.as_ref().unwrap()[0] <= a.ru_quantiles.as_ref().unwrap()[1]);
+        assert!(a.ru_quantiles.as_ref().unwrap()[1] <= a.ru_quantiles.as_ref().unwrap()[2]);
     }
 
     #[test]
@@ -1406,6 +1673,12 @@ mod tests {
             cp_monotone_clamped: false,
             degenerate_fit: false,
             unsupported_record: false,
+            ru_quantiles: None,
+            ru_pdf: None,
+            ru_cdf: None,
+            ru_deviates: None,
+            theta_samples: None,
+            ru_nsamples: None,
         };
         assert!(result.is_converged());
         assert_eq!(result.ml_params.len(), 2);
@@ -1437,6 +1710,7 @@ mod tests {
             t0: None,
             n0: None,
             means: None,
+            ru: None,
         };
         let r = predict_gev(GenExtreme, &req, &[0.0, 1.0, 0.1], 0.01);
         assert!(r.ml_params[2] >= 1.0, "shape {}", r.ml_params[2]);
@@ -1459,6 +1733,7 @@ mod tests {
             t0: None,
             n0: None,
             means: None,
+            ru: None,
         };
         let r = predict_gev(GenExtreme, &req, &[1.4, 0.3, -0.1], 0.01);
         assert!(r.ml_params[2] < 1.0, "shape {}", r.ml_params[2]);
@@ -1482,6 +1757,7 @@ mod tests {
             t0: None,
             n0: None,
             means: None,
+            ru: None,
         };
         let r = predict_gev(GenExtreme, &req, &[1.4, 0.3, -0.1], 0.01);
         assert!(
@@ -1501,6 +1777,7 @@ mod tests {
             t0: None,
             n0: None,
             means: None,
+            ru: None,
         }
     }
 
@@ -1580,6 +1857,7 @@ mod tests {
             t0: None,
             n0: None,
             means: None,
+            ru: None,
         };
         let r = predict_gpd(GenPareto, &req, &init);
         assert!(
@@ -1615,6 +1893,7 @@ mod tests {
             t0: None,
             n0: None,
             means: None,
+            ru: None,
         };
         let ln = predict_analytic(AnalyticModel::Lnorm, &req, &[0.0, 1.0], false);
         assert!(
@@ -1641,6 +1920,7 @@ mod tests {
             t0: None,
             n0: None,
             means: None,
+            ru: None,
         };
         let r = predict_analytic(AnalyticModel::Norm, &req, &[0.0, 1.0], false);
         assert!(
@@ -1668,6 +1948,7 @@ mod tests {
             t0: None,
             n0: None,
             means: None,
+            ru: None,
         };
         let r = predict_gev(crate::models::GenExtreme, &req, &[1.0, 0.7, 0.1], 1e-4);
         assert!(r.ml_params[2] > 0.0, "fit shape {:?}", r.ml_params);
@@ -1718,6 +1999,7 @@ mod tests {
             t0: None,
             n0: None,
             means: None,
+            ru: None,
         };
         let r = predict_gev_p12(&model, &req, &[0.0, 0.0, 0.0, 0.0, 0.0], 0.01);
         assert_eq!(r.ml_params.len(), 5);

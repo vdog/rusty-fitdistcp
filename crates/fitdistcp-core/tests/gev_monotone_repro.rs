@@ -50,6 +50,7 @@ fn repro_request() -> PredictionRequest {
         t0: None,
         n0: None,
         means: None,
+        ru: None,
     }
 }
 
@@ -105,6 +106,7 @@ fn gev_well_behaved_sample_is_not_clamped() {
         t0: None,
         n0: None,
         means: None,
+        ru: None,
     };
     let fit = predict_gev(GenExtreme, &req, &[1.0, 1.0, 0.0], FDALPHA);
     assert!(

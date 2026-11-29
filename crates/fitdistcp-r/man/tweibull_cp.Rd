@@ -2,15 +2,16 @@
 % Please edit documentation in R/extendr-wrappers.R
 \name{tweibull_cp}
 \alias{tweibull_cp}
-\title{Weibull posterior theta samples (reference \code{tweibull_cp}; RUST — Phase 2).}
+\title{Weibull posterior theta samples (reference \code{tweibull_cp}; RUST posterior sampling).}
 \usage{
 tweibull_cp(n, x)
 }
 \arguments{
-\item{n}{Integer scalar: the number of random deviates to generate.}
+\item{n}{Integer scalar: the number of random deviates or posterior samples
+to generate.}
 
 \item{x}{Numeric vector of observations (the data the model is fitted to).}
 }
 \description{
-Weibull posterior theta samples (reference \code{tweibull_cp}; RUST — Phase 2).
+Weibull posterior theta samples (reference \code{tweibull_cp}; RUST posterior sampling).
 }

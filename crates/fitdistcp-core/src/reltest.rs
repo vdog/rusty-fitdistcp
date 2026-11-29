@@ -123,6 +123,7 @@ pub fn reltest_seeded(
             t0: None,
             n0: None,
             means: None,
+            ru: None,
         };
         let fit = match model {
             RelModel::GenExtreme => predict_gev(GenExtreme, &req, init, 0.01),

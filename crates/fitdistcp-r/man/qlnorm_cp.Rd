@@ -4,13 +4,20 @@
 \alias{qlnorm_cp}
 \title{Log-normal CP quantiles (reference \code{qlnorm_cp}).}
 \usage{
-qlnorm_cp(x, p)
+qlnorm_cp(x, p, rust = FALSE, nrust = 1e+05)
 }
 \arguments{
 \item{x}{Numeric vector of observations (the data the model is fitted to).}
 
 \item{p}{Numeric vector of probabilities in \verb{[0, 1]} for the predictive
 quantile functions.}
+
+\item{rust}{Logical scalar. When \code{TRUE}, seeded ratio-of-uniforms posterior
+sampling populates the \verb{ru_*} return fields; when \code{FALSE} those fields keep
+the legacy \code{"rust not selected"} placeholder.}
+
+\item{nrust}{Integer scalar: number of posterior samples used for the \verb{ru_*}
+Monte-Carlo predictive density, CDF, and quantiles.}
 }
 \description{
 Log-normal CP quantiles (reference \code{qlnorm_cp}).

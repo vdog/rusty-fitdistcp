@@ -207,18 +207,15 @@ test_that("R Example 4: rgumbel_cp returns ml/cp deviates of the requested lengt
 #   > t = tweibull_cp(1000, x)$theta_samples
 #
 # The reference generates the posterior samples with Paul Northrop's `rust`
-# package (ratio-of-uniforms). The Rust port defers posterior sampling to
-# Phase 2 (design §8, §10 "Phase 2 (deferred)"), so `tweibull_cp` returns the
-# reference's own "rust not selected" placeholder. This is a documented
-# Phase-2 deferral, not a failure.
+# package (ratio-of-uniforms). The Rust port implements the same method with an
+# explicit seed, so `tweibull_cp` returns posterior theta samples.
 # ---------------------------------------------------------------------------
 
-test_that("R Example 5: tweibull_cp is a documented Phase-2 RUST deferral", {
-  t <- tweibull_cp(1000, ex5_x)
+test_that("R Example 5: tweibull_cp returns posterior theta samples", {
+  t <- tweibull_cp(100, ex5_x)
   expect_true("theta_samples" %in% names(t))
-  # The reference returns the string "rust not selected" when `rust = FALSE`
-  # (the default); the Rust port mirrors that placeholder until Phase 2.
-  expect_equal(t$theta_samples, "rust not selected")
+  expect_equal(dim(t$theta_samples), c(100, 2))
+  expect_true(all(is.finite(t$theta_samples)))
 })
 
 # ---------------------------------------------------------------------------

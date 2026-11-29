@@ -2,15 +2,16 @@
 % Please edit documentation in R/extendr-wrappers.R
 \name{tgumbel_cp}
 \alias{tgumbel_cp}
-\title{Gumbel posterior theta samples (reference \code{tgumbel_cp}; RUST — Phase 2).}
+\title{Gumbel posterior theta samples (reference \code{tgumbel_cp}; RUST posterior sampling).}
 \usage{
 tgumbel_cp(n, x)
 }
 \arguments{
-\item{n}{Integer scalar: the number of random deviates to generate.}
+\item{n}{Integer scalar: the number of random deviates or posterior samples
+to generate.}
 
 \item{x}{Numeric vector of observations (the data the model is fitted to).}
 }
 \description{
-Gumbel posterior theta samples (reference \code{tgumbel_cp}; RUST — Phase 2).
+Gumbel posterior theta samples (reference \code{tgumbel_cp}; RUST posterior sampling).
 }

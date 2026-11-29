@@ -4,21 +4,26 @@
 \alias{rnorm_p1_cp}
 \title{Normal-with-predictor CP random deviates (reference \code{rnorm_p1_cp}).}
 \usage{
-rnorm_p1_cp(n, x, t, t0, n0)
+rnorm_p1_cp(n, x, t, t0, n0, rust = FALSE)
 }
 \arguments{
-\item{n}{Integer scalar: the number of random deviates to generate.}
+\item{n}{Integer scalar: the number of random deviates or posterior samples
+to generate.}
 
 \item{x}{Numeric vector of observations (the data the model is fitted to).}
 
-\item{t}{Numeric vector of predictor (covariate) values for the \verb{_p1}
-(predictor) models.}
+\item{t}{Numeric vector of predictor (covariate) values for one-predictor
+models.}
 
-\item{t0}{Scalar prediction point for the \verb{_p1} models. If supplied, \code{n0}
-must be absent.}
+\item{t0}{Scalar prediction point for one-predictor models. If supplied,
+\code{n0} must be absent.}
 
 \item{n0}{1-based positional index into \code{t} giving the prediction point
 (\code{t0 = t[n0]}), used when \code{t0} is not supplied.}
+
+\item{rust}{Logical scalar. When \code{TRUE}, seeded ratio-of-uniforms posterior
+sampling populates the \verb{ru_*} return fields; when \code{FALSE} those fields keep
+the legacy \code{"rust not selected"} placeholder.}
 }
 \description{
 Normal-with-predictor CP random deviates (reference \code{rnorm_p1_cp}).
