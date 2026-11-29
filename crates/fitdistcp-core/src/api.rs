@@ -482,7 +482,7 @@ where
 /// Hazen plotting-position quantile used by the reference `makeq`.
 fn hazen_quantile(sorted: &[f64], p: f64) -> f64 {
     let n = sorted.len();
-    if n == 0 {
+    if n == 0 || !p.is_finite() || !(0.0..=1.0).contains(&p) {
         return f64::NAN;
     }
     let lambda = n as f64 * p + 0.5;

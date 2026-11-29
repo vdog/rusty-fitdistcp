@@ -56,6 +56,18 @@ impl Gamma {
 
     /// Density `f(y; shape, rate)` at a single point.
     pub fn pdf(&self, y: f64, shape: f64, rate: f64) -> f64 {
+        if y < 0.0 {
+            return 0.0;
+        }
+        if y == 0.0 {
+            if shape < 1.0 {
+                return f64::INFINITY;
+            }
+            if shape == 1.0 {
+                return rate;
+            }
+            return 0.0;
+        }
         self.logpdf(y, shape, rate).exp()
     }
 
