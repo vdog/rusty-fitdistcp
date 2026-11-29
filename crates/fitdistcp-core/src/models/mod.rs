@@ -31,6 +31,7 @@
 //! path or the other (e.g. to benchmark, or to validate an analytic
 //! implementation against the numerical fallback).
 
+pub mod extended;
 pub mod numerical;
 
 // # W17 finding: Rayon does not help these reductions
