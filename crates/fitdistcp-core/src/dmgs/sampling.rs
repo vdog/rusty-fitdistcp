@@ -13,8 +13,9 @@ use nalgebra::DMatrix;
 
 use crate::dmgs::{DmgsModel, Integrator};
 use crate::models::{
-    Exponential, Gamma, GammaScale, GenExtreme, GenExtremeP1, GenExtremeP12, GenPareto, Gumbel,
-    LogNormal, Normal, NormalP1, Weibull,
+    CauchyP1, ExpP1, Exponential, Gamma, GammaScale, GenExtreme, GenExtremeP1, GenExtremeP12,
+    GenPareto, Gumbel, GumbelP1, LnormP1, LogNormal, LogisP1, LstP1K3, Normal, NormalP1,
+    ParetoP1K2, Weibull,
 };
 
 /// xorshift64* generator, chosen so posterior sampling adds no crate dependency.
@@ -277,6 +278,81 @@ impl PosteriorDensity for Exponential {
         vec![0]
     }
 }
+
+// --- R2 single-predictor families -------------------------------------------
+
+fn r2_predictor_ok(t: &[f64], y: &[f64], min_n: usize) -> bool {
+    !t.is_empty()
+        && t.len() == y.len()
+        && y.len() >= min_n
+        && t.iter().chain(y.iter()).all(|v| v.is_finite())
+        && crate::models::centered_sum_of_squares(t) > 0.0
+}
+
+fn r2_location_scale_proper(t: &[f64], y: &[f64]) -> bool {
+    r2_predictor_ok(t, y, 4) && !crate::models::exactly_linear_in(t, y)
+}
+
+impl PosteriorDensity for ExpP1 {
+    fn posterior_log_prior(&self, _params: &[f64]) -> f64 {
+        // Reference `exp_p1_logf`: the log-scale coefficients have a flat
+        // right-Haar adjustment.
+        0.0
+    }
+
+    fn posterior_is_proper(&self, y: &[f64]) -> bool {
+        r2_predictor_ok(&self.t, y, 3) && y.iter().all(|v| *v >= 0.0)
+    }
+}
+
+impl PosteriorDensity for ParetoP1K2 {
+    fn posterior_log_prior(&self, _params: &[f64]) -> f64 {
+        // Reference `pareto_p1k2_logf`: flat adjustment in the log-shape
+        // regression coefficients.
+        0.0
+    }
+
+    fn posterior_is_proper(&self, y: &[f64]) -> bool {
+        r2_predictor_ok(&self.t, y, 3) && y.iter().all(|v| *v >= self.kscale)
+    }
+}
+
+macro_rules! impl_r2_scale_posterior {
+    ($ty:ident) => {
+        impl PosteriorDensity for $ty {
+            fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+                positive_log_prior(params, &[2])
+            }
+            fn positive_parameter_indexes(&self) -> Vec<usize> {
+                vec![2]
+            }
+            fn posterior_is_proper(&self, y: &[f64]) -> bool {
+                r2_location_scale_proper(&self.t, y)
+            }
+        }
+    };
+}
+
+impl PosteriorDensity for LnormP1 {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        positive_log_prior(params, &[2])
+    }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![2]
+    }
+    fn posterior_is_proper(&self, y: &[f64]) -> bool {
+        if !r2_predictor_ok(&self.t, y, 4) || !y.iter().all(|v| *v > 0.0) {
+            return false;
+        }
+        let z: Vec<f64> = y.iter().map(|v| v.ln()).collect();
+        !crate::models::exactly_linear_in(&self.t, &z)
+    }
+}
+
+impl_r2_scale_posterior!(LogisP1);
+impl_r2_scale_posterior!(CauchyP1);
+impl_r2_scale_posterior!(GumbelP1);
+impl_r2_scale_posterior!(LstP1K3);
 
 /// Seeded posterior sampler.
 ///
