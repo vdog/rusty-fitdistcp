@@ -293,6 +293,11 @@ fn rvs_dict_norm_p1<'py>(
     put_arr(py, &d, "cp_params", ml_params)?;
     put_arr(py, &d, "ml_deviates", r.ml_quantiles.clone())?;
     put_arr(py, &d, "cp_deviates", r.cp_quantiles.clone())?;
+    match &r.ru_deviates {
+        Some(v) => put_arr(py, &d, "ru_deviates", v.clone())?,
+        None => d.set_item("ru_deviates", RU_NOT_SELECTED)?,
+    }
+    put_theta_samples(py, &d, &r.theta_samples)?;
     d.set_item("cp_method", cp_method)?;
     Ok(d)
 }
@@ -1472,7 +1477,7 @@ fn cdf_genextreme_ref<'py>(
 
 /// Reference `genextreme.rvs`.
 #[pyfunction]
-#[pyo3(signature = (n, x, ics=None, extramodels=false, mlcp=true))]
+#[pyo3(signature = (n, x, ics=None, extramodels=false, mlcp=true, ru=false))]
 fn rvs_genextreme_ref<'py>(
     py: Python<'py>,
     n: usize,
@@ -1480,10 +1485,11 @@ fn rvs_genextreme_ref<'py>(
     ics: Option<PyReadonlyArray1<'py, f64>>,
     extramodels: bool,
     mlcp: bool,
+    ru: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     let _ = (ics, extramodels);
     let x = x.as_slice()?.to_vec();
-    if !mlcp {
+    if !mlcp && !ru {
         let d = PyDict::new(py);
         d.set_item("ml_params", "mlcp not selected")?;
         d.set_item("ml_deviates", "mlcp not selected")?;
@@ -1497,8 +1503,12 @@ fn rvs_genextreme_ref<'py>(
     } else {
         vec![0.5]
     };
-    let req = make_request(x.clone(), x, p, None, None, None, None);
+    let mut req = make_request(x.clone(), x, p, None, None, None, None);
+    req.ru = ru_config(ru, n);
     let r = predict_gev(GenExtreme, &req, &[0.0, 1.0, 0.0], 0.01);
+    if !mlcp {
+        return ref_rvs_ru_only_dict(py, &r, CRHPFLAT_DMGS_CPMETHOD);
+    }
     ref_rvs_dict(py, &r, CRHPFLAT_DMGS_CPMETHOD)
 }
 
@@ -2452,7 +2462,7 @@ fn cdf_norm_p1<'py>(
 
 /// Normal-with-predictor CP random deviates (mirrors R `rnorm_p1_cp`).
 #[pyfunction]
-#[pyo3(signature = (n, x, t=None, t0=None, n0=None, means=None))]
+#[pyo3(signature = (n, x, t=None, t0=None, n0=None, means=None, ru=false, mlcp=true))]
 fn rvs_norm_p1<'py>(
     py: Python<'py>,
     n: usize,
@@ -2461,6 +2471,8 @@ fn rvs_norm_p1<'py>(
     t0: Option<f64>,
     n0: Option<f64>,
     means: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    mlcp: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     let x = x.as_slice()?.to_vec();
     let t = t
@@ -2472,9 +2484,16 @@ fn rvs_norm_p1<'py>(
     let model = NormalP1::new(t, t0, n0.unwrap_or(1.0));
     let mean_t = model.mean_t();
     let p = rvs_probs(n.max(1));
-    let req = make_request(x.clone(), x, p, None, None, None, None);
+    let mut req = make_request(x.clone(), x, p, None, None, None, None);
+    req.ru = ru_config(ru, n);
     let r = predict_norm_p1(&model, &req);
-    rvs_dict_norm_p1(py, &r, mean_t, ANALYTIC_CPMETHOD)
+    let d = rvs_dict_norm_p1(py, &r, mean_t, ANALYTIC_CPMETHOD)?;
+    if !mlcp {
+        d.set_item("ml_params", "mlcp not selected")?;
+        d.set_item("ml_deviates", "mlcp not selected")?;
+        d.set_item("cp_deviates", "mlcp not selected")?;
+    }
+    Ok(d)
 }
 
 // --- GEV (`gev`) -----------------------------------------------------------

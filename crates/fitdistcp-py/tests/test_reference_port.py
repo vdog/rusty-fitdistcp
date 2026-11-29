@@ -358,3 +358,12 @@ def test_reference_posterior_only_rvs_does_not_advance_numpy_rng():
     rusty_fitdistcp.norm.rvs(8, x, ru=True, mlcp=False)
     after = np.random.get_state()[1]
     assert np.array_equal(before, after)
+
+
+def test_reference_genextreme_rvs_ru_without_mlcp_returns_posterior_draws():
+    x = np.array(data.gev[0], dtype=float)
+    res = rusty_fitdistcp.genextreme.rvs(6, x, ru=True, mlcp=False)
+    assert res["ml_deviates"] == "mlcp not selected"
+    assert len(res["ru_deviates"]) == 6
+    assert np.all(np.isfinite(res["ru_deviates"]))
+    assert res["theta_samples"].shape == (6, 3)

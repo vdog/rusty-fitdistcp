@@ -856,3 +856,12 @@ def test_genextreme_p12_matches_golden_fixture_predictor_transforms():
         assert np.allclose(q["cp_quantiles"], case["cp_quantiles"], rtol=5e-3, atol=1e-5)
         assert abs(q["ml_max"] - case["ml_max"]) < 1e-4
         assert q["revert2ml"] == bool(case["revert2ml"])
+
+
+def test_rvs_norm_p1_ru_without_mlcp_returns_posterior_draws():
+    t = np.linspace(0.0, 1.0, len(X_NORM_P1))
+    res = rusty_fitdistcp.rvs_norm_p1(5, X_NORM_P1, t=t, t0=0.5, ru=True, mlcp=False)
+    assert res["ml_deviates"] == "mlcp not selected"
+    assert len(res["ru_deviates"]) == 5
+    assert np.all(np.isfinite(res["ru_deviates"]))
+    assert res["theta_samples"].shape == (5, 3)
