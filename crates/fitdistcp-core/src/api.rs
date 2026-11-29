@@ -2063,6 +2063,79 @@ mod tests {
         assert!(r.ru_deviates.unwrap().iter().all(|v| v.is_nan()));
     }
 
+    fn expect_nan_ru_block(r: &FitResult, nsamples: usize) {
+        assert_eq!(r.ru_nsamples, Some(nsamples));
+        assert!(r.ru_pdf.as_ref().unwrap().iter().all(|v| v.is_nan()));
+        assert!(r.ru_cdf.as_ref().unwrap().iter().all(|v| v.is_nan()));
+        assert!(r.ru_quantiles.as_ref().unwrap().iter().all(|v| v.is_nan()));
+        assert_eq!(r.ru_deviates.as_ref().unwrap().len(), nsamples);
+        assert!(r.ru_deviates.as_ref().unwrap().iter().all(|v| v.is_nan()));
+        assert_eq!(r.theta_samples.as_ref().unwrap().len(), nsamples);
+        assert!(r
+            .theta_samples
+            .as_ref()
+            .unwrap()
+            .iter()
+            .flatten()
+            .all(|v| v.is_nan()));
+    }
+
+    #[test]
+    fn improper_gev_p1_posterior_returns_nan_ru_output() {
+        use crate::models::GenExtremeP1;
+        let t: Vec<f64> = (0..4).map(|i| i as f64).collect();
+        let y = vec![1.0, 2.2, 3.1, 4.4];
+        let req = PredictionRequest {
+            y,
+            x: vec![0.0],
+            p: vec![0.5],
+            t: None,
+            t0: None,
+            n0: None,
+            means: None,
+            ru: Some(RuConfig {
+                nsamples: 4,
+                seed: 0x5eed_c0de,
+            }),
+        };
+        let r = predict_gev_p1(
+            &GenExtremeP1::new(t, 1.0, 1.0),
+            &req,
+            &[0.0, 0.0, 1.0, 0.0],
+            0.01,
+        );
+        expect_nan_ru_block(&r, 4);
+    }
+
+    #[test]
+    fn improper_gev_p12_posterior_returns_nan_ru_output() {
+        use crate::models::GenExtremeP12;
+        let n = 5;
+        let t1: Vec<f64> = (0..n).map(|i| i as f64).collect();
+        let t2: Vec<f64> = (0..n).map(|i| (n - i) as f64).collect();
+        let y = vec![1.0, 2.2, 3.1, 4.4, 4.9];
+        let req = PredictionRequest {
+            y,
+            x: vec![0.0],
+            p: vec![0.5],
+            t: None,
+            t0: None,
+            n0: None,
+            means: None,
+            ru: Some(RuConfig {
+                nsamples: 4,
+                seed: 0x5eed_c0de,
+            }),
+        };
+        let r = predict_gev_p12(
+            &GenExtremeP12::new(t1, t2, 1.0, 1.0, 1.0, 1.0),
+            &req,
+            &[0.0, 0.0, 0.0, 0.0, 0.0],
+            0.01,
+        );
+        expect_nan_ru_block(&r, 4);
+    }
+
     #[test]
     fn predictor_theta_samples_do_not_depend_on_predictor_count() {
         use crate::models::{GenExtremeP1, GenExtremeP12, NormalP1};

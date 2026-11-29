@@ -128,6 +128,59 @@ pub(crate) fn sample_std_ddof1(x: &[f64]) -> f64 {
     (ss / (nf - 1.0)).sqrt()
 }
 
+/// Centered sum of squares of a predictor, `sum((t_i - mean(t))^2)`.
+///
+/// Returns `0.0` for empty, non-finite, or exactly constant input, so it can be
+/// used directly as a full-rank check for a single-predictor design. Positive
+/// overflow remains `f64::INFINITY`: overflowing squares indicate a very large
+/// nonzero spread, not a constant predictor.
+pub(crate) fn centered_sum_of_squares(t: &[f64]) -> f64 {
+    if t.is_empty() || !t.iter().all(|v| v.is_finite()) {
+        return 0.0;
+    }
+    if t.iter().all(|&v| v == t[0]) {
+        return 0.0;
+    }
+    let mean = sample_mean(t);
+    let ss: f64 = t.iter().map(|&ti| (ti - mean) * (ti - mean)).sum();
+    if ss.is_nan() {
+        0.0
+    } else {
+        ss
+    }
+}
+
+/// Whether `y` lies exactly on a straight line in `t` (zero residual SS).
+///
+/// This is deliberately an exact zero test: near-linear records are left to the
+/// numerical sampler's second-layer failure handling. Length mismatches and
+/// non-finite inputs return `false`; callers validate those separately.
+pub(crate) fn exactly_linear_in(t: &[f64], y: &[f64]) -> bool {
+    if t.len() != y.len() || t.len() < 2 || !t.iter().chain(y.iter()).all(|v| v.is_finite()) {
+        return false;
+    }
+    let Some(j) = t.iter().position(|&v| v != t[0]) else {
+        return false;
+    };
+    // Compare in exact rational arithmetic. A floating-point least-squares fit
+    // can round a genuinely exact line into a nonzero residual SS, especially
+    // when the predictor mean is not exactly representable.
+    let tr: Vec<num_rational::BigRational> = t
+        .iter()
+        .map(|&v| num_rational::BigRational::from_float(v).unwrap())
+        .collect();
+    let yr: Vec<num_rational::BigRational> = y
+        .iter()
+        .map(|&v| num_rational::BigRational::from_float(v).unwrap())
+        .collect();
+    let slope = (yr[j].clone() - yr[0].clone()) / (tr[j].clone() - tr[0].clone());
+    let intercept = yr[0].clone() - slope.clone() * tr[0].clone();
+    tr.iter().zip(yr.iter()).all(|(ti, yi)| {
+        let expected = intercept.clone() + slope.clone() * ti.clone();
+        yi == &expected
+    })
+}
+
 /// Relative scale floor for the GEV degenerate-fit guard (Issue 2 re-check,
 /// item B1).
 ///
@@ -1041,6 +1094,23 @@ mod analytic_vs_numerical {
             &general_sample(),
             "genextreme_p1",
         );
+    }
+
+    #[test]
+    fn centered_sum_of_squares_rejects_exactly_constant_decimal_predictor() {
+        assert_eq!(centered_sum_of_squares(&[0.1; 10]), 0.0);
+    }
+
+    #[test]
+    fn centered_sum_of_squares_preserves_positive_overflow_as_variation() {
+        assert_eq!(centered_sum_of_squares(&[-1e154, 1e154]), f64::INFINITY);
+    }
+
+    #[test]
+    fn exactly_linear_in_uses_exact_arithmetic_for_nonrepresentable_mean() {
+        let t = [0.0, 0.5, 1.5];
+        let y = [1.0, 2.0, 4.0];
+        assert!(exactly_linear_in(&t, &y));
     }
 
     #[test]
