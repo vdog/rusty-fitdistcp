@@ -224,8 +224,8 @@ impl DiagnosticsLogScores for crate::models::Exponential {
             let sx: f64 = x1.iter().sum();
             let rate = n1 / sx;
             ml_oos += (rate * (-rate * x[i]).exp()).max(eps).ln();
-            let cp_pdf = n1 * sx.powf(n1) / (sx + x[i]).powf(n1 + 1.0);
-            cp_oos += cp_pdf.max(eps).ln();
+            let log_cp_pdf = n1.ln() + n1 * sx.ln() - (n1 + 1.0) * (sx + x[i]).ln();
+            cp_oos += log_cp_pdf.exp().max(eps).ln();
         }
         LogScores {
             ml_oos_logscore: ml_oos,
@@ -240,6 +240,7 @@ fn normal_p1_logscores(model: &crate::models::NormalP1, x: &[f64]) -> LogScores 
     let eps = f64::EPSILON;
     let mut ml_oos = 0.0;
     let mut cp_oos = 0.0;
+    let mut scored = 0usize;
     for i in 0..x.len() {
         let mut x1 = x.to_vec();
         let mut t1 = model.t.clone();
@@ -277,6 +278,11 @@ fn normal_p1_logscores(model: &crate::models::NormalP1, x: &[f64]) -> LogScores 
         let sg2 = sg1 * (1.0 + 1.0 / nx + t0c * t0c / sx).sqrt();
         let cp_pdf = student_t_pdf((x[i] - mu0) / sg2, nx - 2.0) / sg2;
         cp_oos += cp_pdf.max(eps).ln();
+        scored += 1;
+    }
+    if scored == 0 {
+        ml_oos = f64::NAN;
+        cp_oos = f64::NAN;
     }
     LogScores {
         ml_oos_logscore: ml_oos,
@@ -318,6 +324,9 @@ where
 
 impl DiagnosticsLogScores for crate::models::GenExtremeP1 {
     fn diagnostic_logscores(&self, x: &[f64], init: &[f64]) -> LogScores {
+        if self.t.is_empty() {
+            return logscores(self.clone(), x, init);
+        }
         predictor_logscores(
             |i| {
                 let mut t = self.t.clone();
@@ -332,6 +341,9 @@ impl DiagnosticsLogScores for crate::models::GenExtremeP1 {
 
 impl DiagnosticsLogScores for crate::models::GenExtremeP12 {
     fn diagnostic_logscores(&self, x: &[f64], init: &[f64]) -> LogScores {
+        if self.t1.is_empty() || self.t2.is_empty() {
+            return logscores(self.clone(), x, init);
+        }
         predictor_logscores(
             |i| {
                 let mut t1 = self.t1.clone();
@@ -417,5 +429,28 @@ mod tests {
             ls.ml_oos_logscore,
             ls_norm.ml_oos_logscore
         );
+    }
+    #[test]
+    fn exponential_logscores_avoid_power_overflow() {
+        let x = vec![1.0; 200];
+        let ls = crate::models::Exponential.diagnostic_logscores(&x, &[1.0]);
+        assert!(ls.cp_oos_logscore.is_finite());
+    }
+
+    #[test]
+    fn gev_predictor_logscores_accept_missing_predictor() {
+        let x = vec![1.0, 2.0, 3.0, 4.0, 5.0];
+        let ls =
+            crate::models::GenExtremeP1::default().diagnostic_logscores(&x, &[0.0, 0.0, 1.0, 0.0]);
+        assert!(ls.ml_oos_logscore.is_finite());
+    }
+
+    #[test]
+    fn normal_p1_unscorable_short_series_is_nan() {
+        let x = vec![1.0, 2.0, 3.0];
+        let model = crate::models::NormalP1::new(vec![0.0, 1.0, 2.0], 1.0, 1.0);
+        let ls = model.diagnostic_logscores(&x, &[0.0, 0.0, 1.0]);
+        assert!(ls.ml_oos_logscore.is_nan());
+        assert!(ls.cp_oos_logscore.is_nan());
     }
 }
