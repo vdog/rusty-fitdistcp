@@ -2453,6 +2453,40 @@ impl DmgsModel for GnormK3 {
     }
     rhp_scale2!();
 
+    /// Analytic CDF first derivatives for the location/scale parameterization.
+    /// Besides being cheaper than finite differences, these avoid catastrophic
+    /// cancellation exactly at the symmetric centre `x = mu`.
+    fn cdf_first_derivs(&self, params: &[f64], x: f64) -> Vec<f64> {
+        let f = self.pdf(x, params);
+        let r = (x - params[0]) / params[1];
+        vec![-f, -r * f]
+    }
+
+    /// Analytic CDF second derivatives. These avoid the catastrophic
+    /// incomplete-gamma cancellation that finite differences suffer near the
+    /// symmetric centre.
+    fn cdf_second_derivs(&self, params: &[f64], x: f64) -> Vec<f64> {
+        let mu = params[0];
+        let alpha = params[1];
+        let beta = self.kbeta;
+        let q = x - mu;
+        let r = q / alpha;
+        let u = r.abs();
+        let z = u.powf(beta);
+        let f = self.pdf(x, params);
+        let sign = if q < 0.0 {
+            -1.0
+        } else if q > 0.0 {
+            1.0
+        } else {
+            0.0
+        };
+        let d11 = -f * beta * u.powf(beta - 1.0) * sign / alpha;
+        let d12 = f * (1.0 - beta * z) / alpha;
+        let d22 = r * f * (2.0 - beta * z) / alpha;
+        vec![d11, d12, d12, d22]
+    }
+
     fn mean_derivs(&self, params: &[f64]) -> (f64, Vec<f64>, Vec<f64>) {
         extended::location_mean_derivs(params)
     }

@@ -61,7 +61,7 @@ fn likelihood_uses_centered_predictors_and_exact_fixed_parameters() {
         <FrechetP2K1 as DmgsModel>::cdf(&f1, -1e-12, &[0.0, 0.0, 2.0]),
         0.0
     );
-    assert_eq!(GevP1K3::new(vec![1.0], 0.0, 0.0, -1.0).revert2ml(), true);
+    assert!(GevP1K3::new(vec![1.0], 0.0, 0.0, -1.0).revert2ml());
 }
 
 #[test]

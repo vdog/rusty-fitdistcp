@@ -1,6 +1,6 @@
 # Remaining R Port — Roadmap
 
-Status: **in progress** (R1 implemented). This document is the single source of truth for the
+Status: **in progress** (R1 and the R2 integration surface implemented; two R2 numerical-golden residuals documented in `tests/golden/TOLERANCE.md`). This document is the single source of truth for the
 work that remains to reach feature parity with the reference R package
 (`fitdistcp` v0.2.3, vendored read-only at `tools/fitdistcp-ref/`).
 
@@ -41,7 +41,7 @@ What is **not** ported:
    predictor families; the port computes finite generic DMGS scores there
    (except the documented GPD CP score, which remains `NaN`) and the golden
    fixture records those reference gaps as null.
-2. **26 model families** (listed in §4).
+2. ~~**26 model families** (listed in §4).~~ Implemented through core, posterior sampling, diagnostics, R/Python bindings, and the combined R2 golden fixture; two numerical-golden residuals remain documented in `tests/golden/TOLERANCE.md` §9.
 3. **Optional outputs**: `boot`/`nboot`, `pwm`, `customprior`/`extramodels`.
 4. **Model selection**: `ms_flat_1tail`, `ms_flat_2tail`, `ms_predictors_1tail`,
    `ms_predictors_2tail`.
@@ -215,7 +215,7 @@ fallback is acceptable where the reference itself is numerical.
 
 `gev_p1n`, `gev_p123`.
 
-`gev_p1n` is the GEV with a predictor on the **shape**; `gev_p123` has three
+`gev_p1n` is the GEV with one to three predictors on the **location**; `gev_p123` has three
 predictors (location, log scale, shape) and six parameters. These are the
 highest-risk families and come last in R2.
 
@@ -228,10 +228,14 @@ least; implement only if a downstream consumer needs them.
 
 ### R2 acceptance
 
-- Each group lands as its own PR with its own golden fixtures.
+- R2 groups are integrated on `devin/1795970161-r2-families` with the combined
+  `tools/generate_r2_golden.R` / `tests/golden/r2_golden.json` /
+  `crates/fitdistcp-core/tests/r2_golden.rs` fixture path.
 - `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check`
   stay clean.
 - The R and Python drop-in tests keep passing.
+- The two residual numerical-golden exceptions are enumerated only in
+  `tests/golden/TOLERANCE.md` §9; closing R2 fully means removing those exceptions.
 
 ## 5. Phase R3 — Optional outputs
 

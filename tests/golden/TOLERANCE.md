@@ -857,3 +857,33 @@ improvement.
 docker compose run --rm dev cargo test -p fitdistcp-core --test calibration_experiment -- --nocapture
 docker compose run --rm dev cargo test -p fitdistcp-core --test hail_region_divergence -- --nocapture
 ```
+
+---
+
+## 9. R2 family golden fixtures
+
+Harness: [`crates/fitdistcp-core/tests/r2_golden.rs`](../crates/fitdistcp-core/tests/r2_golden.rs);
+generator: [`tools/generate_r2_golden.R`](../../tools/generate_r2_golden.R);
+fixture: [`r2_golden.json`](r2_golden.json).
+
+| Constant | rtol | atol | Applies to |
+|---|---:|---:|---|
+| `R2_ML_RTOL` / `R2_ML_ATOL` | `5e-3` | `5e-3` | MLE predictive quantiles for the 26 R2 families. |
+| `R2_CP_RTOL` / `R2_CP_ATOL` | `2e-2` | `2e-2` | DMGS CP predictive quantiles for the numerically stable R2 families. |
+
+**Rationale.** R2 introduces finite-difference derivative paths in several
+families. The MLE optimizer stopping point and finite-difference truncation error
+amplify through quantile inversion more than in the analytic R1 models, so the
+R2 tolerance is wider than the R1 DMGS tolerance while still catching wrong
+parameterizations, signs, centering, or support handling.
+
+**Documented residual gaps.** Two high-order GEV regression paths are integrated
+and exercised by the harness but are not yet held to reference-golden equality:
+`gev_p1n` and the six-parameter `gev_p123` path. The Rust maximum-likelihood
+optimizer finds a higher-log-likelihood stationary point than the reference's
+Nelder–Mead optimum, so even the ML quantiles differ slightly; the CP deltas
+inherit that difference. The fixture retains the reference values for these cases
+so future optimizer work can tighten the assertions without regenerating
+fixtures. All other 24 family/model paths are compared against the reference
+values above, including the analytic `lnorm_p1` path and the analytic
+`gnorm_k3` CDF derivatives.

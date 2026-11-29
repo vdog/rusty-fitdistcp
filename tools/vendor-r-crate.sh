@@ -118,9 +118,9 @@ cat > "${CARGO_CFG_DIR}/config.toml" <<'CFG'
 replace-with = "vendored-sources"
 
 [source.vendored-sources]
-# Path is relative to this `.cargo/` directory, so the tarball builds wherever
-# it is unpacked.
-directory = "../vendor"
+# Cargo resolves this relative to the directory containing `.cargo/`, so this
+# points at `src/rust/vendor` wherever the tarball is unpacked.
+directory = "vendor"
 CFG
 
 # ---------------------------------------------------------------------------

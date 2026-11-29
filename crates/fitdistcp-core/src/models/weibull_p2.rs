@@ -79,7 +79,7 @@ impl WeibullP2 {
     /// Reference shape clamp: `pmax(min(20, shape), .Machine$double.eps)`.
     #[inline]
     pub fn clamped_shape(shape: f64) -> f64 {
-        shape.min(20.0).max(f64::EPSILON)
+        shape.clamp(f64::EPSILON, 20.0)
     }
 
     /// Reference scale clamp: `pmax(exp(a + b*t), .Machine$double.eps)`.

@@ -85,3 +85,24 @@ When a task involves GitHub (issues, pull requests, comments, reviews, branches,
 4. Implement subtasks, running all tooling in the `dev` container.
 5. Push the branch and watch CI until green.
 6. Open a PR via MCP (with `Closes #N` where appropriate) and file follow-up issues for anything intentionally deferred.
+
+## Code map — R2 integration surface
+
+- Core R2 models live in `crates/fitdistcp-core/src/models/extended.rs` (homogeneous,
+  shape, DMGS-alternate, inverse-gamma/gaussian) and the `*_p1`, `*_p2`,
+  `norm_p12.rs`, `gev_p1n.rs`, `gev_p123.rs` modules. Centered-predictor helpers are
+  in `models/p1_common.rs`.
+- R2 `DmgsModel` implementations are in `dmgs/models.rs` under the matching R2 section;
+  posterior-prior implementations are in `dmgs/sampling.rs` under the matching R2 section.
+- Generic predictor WAIC and leave-one-out plumbing is in `waic.rs` and `logscores.rs`;
+  predictor implementations must subset and re-center predictors per held-out fold.
+- The uniform endpoint model is a non-generic analytic path: `api.rs::predict_uniform`.
+  Do not route `unif` through the generic DMGS expansion.
+- R2 R wrappers are generated sections in `crates/fitdistcp-r/src/rust/src/lib.rs` and
+  public `.Call` adapters in `crates/fitdistcp-r/R/extendr-wrappers.R`.
+- R2 Python wrappers are in the generated section of `crates/fitdistcp-py/src/lib.rs`;
+  thin user-facing modules are `crates/fitdistcp-py/python/rusty_fitdistcp/<family>.py`.
+  Python uses the established `ppf/pdf/cdf/rvs` surface and `theta` for posterior samples.
+- The combined R2 golden path is `tools/generate_r2_golden.R`,
+  `tests/golden/r2_golden.json`, and `crates/fitdistcp-core/tests/r2_golden.rs`; residual
+  tolerance exceptions are documented only in `tests/golden/TOLERANCE.md` §9.

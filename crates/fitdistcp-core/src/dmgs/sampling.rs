@@ -523,7 +523,7 @@ impl PosteriorDensity for ParetoK2 {
 
 impl PosteriorDensity for Uniform {
     fn posterior_log_prior(&self, params: &[f64]) -> f64 {
-        if params.len() != 2 || !(params[0] < params[1]) {
+        if params.len() != 2 || params[0] >= params[1] {
             return f64::NEG_INFINITY;
         }
         // Reference uniform calibrating prior pi(min,max) ∝ 1/(max-min).

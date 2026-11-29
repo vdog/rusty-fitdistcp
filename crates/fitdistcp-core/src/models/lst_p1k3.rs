@@ -115,7 +115,7 @@ impl Derivatives for LstP1K3 {
     /// The reference `lst_p1k3_setics` replaces an all-zero start by least
     /// squares with residual scale `sqrt(ss/n)`.
     fn setics(&self, y: &[f64], init: &[f64]) -> Vec<f64> {
-        if init.len() == 3 && init.iter().all(|v| *v == 0.0) {
+        if init.is_empty() || init.iter().all(|v| *v == 0.0) {
             p1_common::ols_start(y, &self.t, true)
         } else {
             init.to_vec()

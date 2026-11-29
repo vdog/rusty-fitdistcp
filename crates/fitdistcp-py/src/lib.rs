@@ -1,3 +1,4 @@
+#![allow(clippy::too_many_arguments, clippy::unnecessary_literal_unwrap)]
 //! `fitdistcp-py` — PyO3 bindings over `fitdistcp-core`.
 //!
 //! Thin adapter: convert NumPy arrays to contiguous `&[f64]`, call the core, and
@@ -81,8 +82,9 @@ use pyo3::Py;
 
 use fitdistcp_core::api::{
     predict, predict_analytic, predict_gamma, predict_gev, predict_gev_p1, predict_gev_p12,
-    predict_gpd, predict_norm_p1, AnalyticModel, DiagnosticsRequest, FitResult, NormP1Result,
-    PredictionRequest, RuConfig,
+    predict_gev_p123, predict_gev_p1n, predict_gpd, predict_lnorm_p1, predict_norm_p1,
+    predict_uniform, uniform_analytic_cdfs, AnalyticModel, DiagnosticsRequest, FitResult,
+    NormP1Result, PredictionRequest, RuConfig,
 };
 use fitdistcp_core::dmgs::DmgsModel;
 use fitdistcp_core::models::{
@@ -210,7 +212,6 @@ fn decenter_fit(r: &FitResult, mean_t: f64) -> FitResult {
 /// The reference fits on the centered predictors and then decenters the reported
 /// intercepts: `a_ret = a_c - b*mean(t1)` and `sc1_ret = sc1_c - sc2*mean(t2)`.
 /// The slopes/scale/shape are unchanged.
-
 fn decenter_fit_pairs(r: &FitResult, pairs: &[(usize, usize, f64)]) -> FitResult {
     let mut out = r.clone();
     for &(intercept, slope, mean_t) in pairs {
@@ -923,6 +924,30 @@ where
     let d = PyDict::new(py);
     put_theta_samples(py, &d, &r.theta_samples)?;
     Ok(d)
+}
+
+fn lnorm_p1_analytic_cp_cdf(model: &LnormP1, params: &[f64], x: &[f64]) -> Vec<f64> {
+    let n = model.t.len() as f64;
+    if n < 3.0 {
+        return vec![f64::NAN; x.len()];
+    }
+    let mean_t = model.mean_t();
+    let t0c = model.centered_prediction();
+    let sx: f64 = model.t.iter().map(|ti| (ti - mean_t).powi(2)).sum();
+    let sigma = params[2];
+    let muhat0 = params[0] + params[1] * t0c;
+    let sg1 = sigma * ((n - 1.0) / (n - 2.0)).sqrt();
+    let sg2 = sg1 * (1.0 + 1.0 / n + t0c * t0c / sx).sqrt();
+    let df = n - 2.0;
+    x.iter()
+        .map(|&v| {
+            if v <= 0.0 {
+                0.0
+            } else {
+                fitdistcp_core::special::student_t_cdf((v.ln() - muhat0) / sg2, df).clamp(0.0, 1.0)
+            }
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -3779,18 +3804,21 @@ fn ppf_unif_ref<'py>(
     ru: bool,
     ru_nsamples: usize,
 ) -> PyResult<Bound<'py, PyDict>> {
-    ppf_model_ref(
-        py,
-        x,
+    let _ = (ru, ru_nsamples);
+    let diagnostics = diagnostics_request(waicscores, logscores);
+    let x = x.as_slice()?.to_vec();
+    let req = make_request(
+        x.clone(),
+        Vec::new(),
         p.as_slice()?.to_vec(),
-        waicscores,
-        logscores,
-        ru,
-        ru_nsamples,
-        || Uniform,
-        ADHOC_DMGS_CPMETHOD,
-    )
-    .map(|out| out.3)
+        None,
+        None,
+        None,
+        None,
+    );
+    let r = predict_uniform(&req);
+    let r = apply_fit_diagnostics(r, &Uniform, &req, diagnostics);
+    ref_ppf_dict(py, &r, Uniform, &x, ANALYTIC_CPMETHOD)
 }
 #[pyfunction]
 #[pyo3(signature = (x, y=None, ru=false, ru_nsamples=1000))]
@@ -3801,7 +3829,15 @@ fn pdf_unif_ref<'py>(
     ru: bool,
     ru_nsamples: usize,
 ) -> PyResult<Bound<'py, PyDict>> {
-    pdf_model_ref(py, x, y, ru, ru_nsamples, || Uniform, ADHOC_DMGS_CPMETHOD).map(|out| out.3)
+    let _ = (ru, ru_nsamples);
+    let x = x.as_slice()?.to_vec();
+    let y = match y {
+        Some(v) => v.as_slice()?.to_vec(),
+        None => x.clone(),
+    };
+    let req = make_request(x, y, vec![0.5], None, None, None, None);
+    let r = predict_uniform(&req);
+    ref_pdf_dict(py, &r, ANALYTIC_CPMETHOD)
 }
 #[pyfunction]
 #[pyo3(signature = (x, y=None, ru=false, ru_nsamples=1000))]
@@ -3812,7 +3848,16 @@ fn cdf_unif_ref<'py>(
     ru: bool,
     ru_nsamples: usize,
 ) -> PyResult<Bound<'py, PyDict>> {
-    cdf_model_ref(py, x, y, ru, ru_nsamples, || Uniform, ADHOC_DMGS_CPMETHOD)
+    let _ = (ru, ru_nsamples);
+    let x = x.as_slice()?.to_vec();
+    let y = match y {
+        Some(v) => v.as_slice()?.to_vec(),
+        None => x.clone(),
+    };
+    let req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None, None);
+    let r = predict_uniform(&req);
+    let (ml_cdf, cp_cdf) = uniform_analytic_cdfs(&x, &y);
+    ref_cdf_dict(py, &r, ml_cdf, cp_cdf, ANALYTIC_CPMETHOD)
 }
 #[pyfunction]
 #[pyo3(signature = (n, x, ru=false, mlcp=true))]
@@ -3823,7 +3868,19 @@ fn rvs_unif_ref<'py>(
     ru: bool,
     mlcp: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
-    rvs_model_ref(py, n, x, ru, mlcp, || Uniform, ADHOC_DMGS_CPMETHOD)
+    let _ = ru;
+    let x = x.as_slice()?.to_vec();
+    let p = if mlcp {
+        rvs_uniform_probs(py, n)?
+    } else {
+        vec![0.5]
+    };
+    let req = make_request(x.clone(), x, p, None, None, None, None);
+    let r = predict_uniform(&req);
+    if !mlcp {
+        return ref_rvs_ru_only_dict(py, &r, ANALYTIC_CPMETHOD);
+    }
+    ref_rvs_dict(py, &r, ANALYTIC_CPMETHOD)
 }
 #[pyfunction]
 #[pyo3(signature = (n, x))]
@@ -4776,28 +4833,20 @@ fn ppf_lnorm_p1_ref<'py>(
     ru_nsamples: usize,
 ) -> PyResult<Bound<'py, PyDict>> {
     let t = t.as_slice()?.to_vec();
-    let t0v = maket0(&t, t0, n0)?;
+    let t0 = maket0(&t, t0, n0)?;
     let p = match p {
         Some(v) => v.as_slice()?.to_vec(),
         None => (1..10).map(|i| i as f64 * 0.1).collect(),
     };
-    let t0 = t0v;
-    let out = ppf_model_ref(
-        py,
-        x,
-        p,
-        waicscores,
-        logscores,
-        ru,
-        ru_nsamples,
-        || LnormP1::new(t, t0, n0.unwrap_or(1.0)),
-        RHP_DMGS_CPMETHOD,
-    )?;
-    let (raw, _req, model, d) = out;
-    let mean_t = model.mean_t();
-    let r = decenter_fit(&raw, mean_t);
-    // Rebuild using the decentered parameter values while retaining the arrays
-    // already produced by the shared dictionary helper.
+    let diagnostics = diagnostics_request(waicscores, logscores);
+    let x = x.as_slice()?.to_vec();
+    let mut req = make_request(x.clone(), Vec::new(), p, None, None, None, None);
+    req.ru = ru_config(ru, ru_nsamples);
+    let model = LnormP1::new(t, t0, n0.unwrap_or(1.0));
+    let raw = predict_lnorm_p1(&model, &req);
+    let raw = apply_fit_diagnostics(raw, &model, &req, diagnostics);
+    let d = ref_ppf_dict(py, &raw, model.clone(), &x, ANALYTIC_CPMETHOD)?;
+    let r = decenter_fit(&raw, model.mean_t());
     put_arr(py, &d, "ml_params", r.ml_params)?;
     put_arr(py, &d, "cp_params", r.cp_params)?;
     Ok(d)
@@ -4817,16 +4866,17 @@ fn pdf_lnorm_p1_ref<'py>(
 ) -> PyResult<Bound<'py, PyDict>> {
     let t = t.as_slice()?.to_vec();
     let t0 = maket0(&t, t0, n0)?;
-    pdf_model_ref(
-        py,
-        x,
-        y,
-        ru,
-        ru_nsamples,
-        || LnormP1::new(t, t0, n0.unwrap_or(1.0)),
-        RHP_DMGS_CPMETHOD,
-    )
-    .map(|out| out.3)
+    let x = x.as_slice()?.to_vec();
+    let y = match y {
+        Some(v) => v.as_slice()?.to_vec(),
+        None => x.clone(),
+    };
+    let mut req = make_request(x, y, vec![0.5], None, None, None, None);
+    req.ru = ru_config(ru, ru_nsamples);
+    let model = LnormP1::new(t, t0, n0.unwrap_or(1.0));
+    let raw = predict_lnorm_p1(&model, &req);
+    let r = decenter_fit(&raw, model.mean_t());
+    ref_pdf_dict(py, &r, ANALYTIC_CPMETHOD)
 }
 #[pyfunction]
 #[pyo3(signature = (x, t, t0=None, n0=None, y=None, ru=false, ru_nsamples=1000))]
@@ -4843,15 +4893,19 @@ fn cdf_lnorm_p1_ref<'py>(
 ) -> PyResult<Bound<'py, PyDict>> {
     let t = t.as_slice()?.to_vec();
     let t0 = maket0(&t, t0, n0)?;
-    cdf_model_ref(
-        py,
-        x,
-        y,
-        ru,
-        ru_nsamples,
-        || LnormP1::new(t, t0, n0.unwrap_or(1.0)),
-        RHP_DMGS_CPMETHOD,
-    )
+    let x = x.as_slice()?.to_vec();
+    let y = match y {
+        Some(v) => v.as_slice()?.to_vec(),
+        None => x.clone(),
+    };
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None, None);
+    req.ru = ru_config(ru, ru_nsamples);
+    let model = LnormP1::new(t, t0, n0.unwrap_or(1.0));
+    let raw = predict_lnorm_p1(&model, &req);
+    let ml_cdf = cdf_at(&model, &raw.ml_params, &y);
+    let cp_cdf = lnorm_p1_analytic_cp_cdf(&model, &raw.ml_params, &y);
+    let r = decenter_fit(&raw, model.mean_t());
+    ref_cdf_dict(py, &r, ml_cdf, cp_cdf, ANALYTIC_CPMETHOD)
 }
 #[pyfunction]
 #[pyo3(signature = (n, x, t, t0=None, n0=None, ru=false, mlcp=true))]
@@ -4867,15 +4921,21 @@ fn rvs_lnorm_p1_ref<'py>(
 ) -> PyResult<Bound<'py, PyDict>> {
     let t = t.as_slice()?.to_vec();
     let t0 = maket0(&t, t0, n0)?;
-    rvs_model_ref(
-        py,
-        n,
-        x,
-        ru,
-        mlcp,
-        || LnormP1::new(t, t0, n0.unwrap_or(1.0)),
-        RHP_DMGS_CPMETHOD,
-    )
+    let x = x.as_slice()?.to_vec();
+    let p = if mlcp {
+        rvs_uniform_probs(py, n)?
+    } else {
+        vec![0.5]
+    };
+    let mut req = make_request(x.clone(), x, p, None, None, None, None);
+    req.ru = ru_config(ru, n);
+    let model = LnormP1::new(t, t0, n0.unwrap_or(1.0));
+    let raw = predict_lnorm_p1(&model, &req);
+    let r = decenter_fit(&raw, model.mean_t());
+    if !mlcp {
+        return ref_rvs_ru_only_dict(py, &r, ANALYTIC_CPMETHOD);
+    }
+    ref_rvs_dict(py, &r, ANALYTIC_CPMETHOD)
 }
 #[pyfunction]
 #[pyo3(signature = (n, x, t))]
@@ -4886,9 +4946,14 @@ fn theta_lnorm_p1_ref<'py>(
     t: PyReadonlyArray1<'py, f64>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let t = t.as_slice()?.to_vec();
-    let t0 = 0.0;
-    let n0 = Some(1.0);
-    theta_model_ref(py, n, x, || LnormP1::new(t, t0, n0.unwrap_or(1.0)))
+    let x = x.as_slice()?.to_vec();
+    let mut req = make_request(x, Vec::new(), vec![0.5], None, None, None, None);
+    req.ru = ru_config(true, n);
+    let model = LnormP1::new(t, 0.0, 1.0);
+    let r = predict_lnorm_p1(&model, &req);
+    let d = PyDict::new(py);
+    put_theta_samples(py, &d, &r.theta_samples)?;
+    Ok(d)
 }
 
 #[pyfunction]
@@ -6005,30 +6070,25 @@ fn ppf_gev_p123_ref<'py>(
         Some(v) => v.as_slice()?.to_vec(),
         None => (1..10).map(|i| i as f64 * 0.1).collect(),
     };
-    let out = ppf_model_ref(
-        py,
-        x,
-        p,
-        waicscores,
-        logscores,
-        ru,
-        ru_nsamples,
-        || {
-            GenExtremeP123::new(
-                t1,
-                t2,
-                t3,
-                t01v,
-                t02v,
-                t03v,
-                n01.unwrap_or(1.0),
-                n02.unwrap_or(1.0),
-                n03.unwrap_or(1.0),
-            )
-        },
-        CRHPFLAT_DMGS_CPMETHOD,
-    )?;
-    let (raw, _req, model, d) = out;
+    let diagnostics = diagnostics_request(waicscores, logscores);
+    let x = x.as_slice()?.to_vec();
+    let mut req = make_request(x.clone(), Vec::new(), p, None, None, None, None);
+    req.ru = ru_config(ru, ru_nsamples);
+    let model = GenExtremeP123::new(
+        t1,
+        t2,
+        t3,
+        t01v,
+        t02v,
+        t03v,
+        n01.unwrap_or(1.0),
+        n02.unwrap_or(1.0),
+        n03.unwrap_or(1.0),
+    );
+    let init = model.setics(&req.y, &[]);
+    let raw = predict_gev_p123(&model, &req, &init);
+    let raw = apply_fit_diagnostics(raw, &model, &req, diagnostics);
+    let d = ref_ppf_dict(py, &raw, model.clone(), &x, CRHPFLAT_DMGS_CPMETHOD)?;
     let r = decenter_fit_pairs(
         &raw,
         &[
@@ -6066,28 +6126,36 @@ fn pdf_gev_p123_ref<'py>(
     let t01v = maket0(&t1, t01, n01)?;
     let t02v = maket0(&t2, t02, n02)?;
     let t03v = maket0(&t3, t03, n03)?;
-    pdf_model_ref(
-        py,
-        x,
-        y,
-        ru,
-        ru_nsamples,
-        || {
-            GenExtremeP123::new(
-                t1,
-                t2,
-                t3,
-                t01v,
-                t02v,
-                t03v,
-                n01.unwrap_or(1.0),
-                n02.unwrap_or(1.0),
-                n03.unwrap_or(1.0),
-            )
-        },
-        CRHPFLAT_DMGS_CPMETHOD,
-    )
-    .map(|out| out.3)
+    let x = x.as_slice()?.to_vec();
+    let y = match y {
+        Some(v) => v.as_slice()?.to_vec(),
+        None => x.clone(),
+    };
+    let mut req = make_request(x, y, vec![0.5], None, None, None, None);
+    req.ru = ru_config(ru, ru_nsamples);
+    let model = GenExtremeP123::new(
+        t1,
+        t2,
+        t3,
+        t01v,
+        t02v,
+        t03v,
+        n01.unwrap_or(1.0),
+        n02.unwrap_or(1.0),
+        n03.unwrap_or(1.0),
+    );
+    let init = model.setics(&req.y, &[]);
+    let raw = predict_gev_p123(&model, &req, &init);
+    let r = decenter_fit_pairs(
+        &raw,
+        [
+            (0, 1, model.mean_t1()),
+            (2, 3, model.mean_t2()),
+            (4, 5, model.mean_t3()),
+        ]
+        .as_slice(),
+    );
+    ref_pdf_dict(py, &r, CRHPFLAT_DMGS_CPMETHOD)
 }
 #[pyfunction]
 #[pyo3(signature = (x, t1, t2, t3, t01=None, n01=None, t02=None, n02=None, t03=None, n03=None, y=None, ru=false, ru_nsamples=1000))]
@@ -6161,27 +6229,40 @@ fn rvs_gev_p123_ref<'py>(
     let t01v = maket0(&t1, t01, n01)?;
     let t02v = maket0(&t2, t02, n02)?;
     let t03v = maket0(&t3, t03, n03)?;
-    rvs_model_ref(
-        py,
-        n,
-        x,
-        ru,
-        mlcp,
-        || {
-            GenExtremeP123::new(
-                t1,
-                t2,
-                t3,
-                t01v,
-                t02v,
-                t03v,
-                n01.unwrap_or(1.0),
-                n02.unwrap_or(1.0),
-                n03.unwrap_or(1.0),
-            )
-        },
-        CRHPFLAT_DMGS_CPMETHOD,
-    )
+    let x = x.as_slice()?.to_vec();
+    let p = if mlcp {
+        rvs_uniform_probs(py, n)?
+    } else {
+        vec![0.5]
+    };
+    let mut req = make_request(x.clone(), x, p, None, None, None, None);
+    req.ru = ru_config(ru, n);
+    let model = GenExtremeP123::new(
+        t1,
+        t2,
+        t3,
+        t01v,
+        t02v,
+        t03v,
+        n01.unwrap_or(1.0),
+        n02.unwrap_or(1.0),
+        n03.unwrap_or(1.0),
+    );
+    let init = model.setics(&req.y, &[]);
+    let raw = predict_gev_p123(&model, &req, &init);
+    let r = decenter_fit_pairs(
+        &raw,
+        [
+            (0, 1, model.mean_t1()),
+            (2, 3, model.mean_t2()),
+            (4, 5, model.mean_t3()),
+        ]
+        .as_slice(),
+    );
+    if !mlcp {
+        return ref_rvs_ru_only_dict(py, &r, CRHPFLAT_DMGS_CPMETHOD);
+    }
+    ref_rvs_dict(py, &r, CRHPFLAT_DMGS_CPMETHOD)
 }
 #[pyfunction]
 #[pyo3(signature = (n, x, t1, t2, t3))]
@@ -6237,18 +6318,15 @@ fn ppf_gev_p1n_ref<'py>(
         Some(v) => v.as_slice()?.to_vec(),
         None => (1..10).map(|i| i as f64 * 0.1).collect(),
     };
-    let out = ppf_model_ref(
-        py,
-        x,
-        p,
-        waicscores,
-        logscores,
-        ru,
-        ru_nsamples,
-        || GenExtremeP1N::new(cols, points, indexes),
-        CRHPFLAT_DMGS_CPMETHOD,
-    )?;
-    let (raw, _req, model, d) = out;
+    let diagnostics = diagnostics_request(waicscores, logscores);
+    let x = x.as_slice()?.to_vec();
+    let mut req = make_request(x.clone(), Vec::new(), p, None, None, None, None);
+    req.ru = ru_config(ru, ru_nsamples);
+    let model = GenExtremeP1N::new(cols, points, indexes);
+    let init = model.setics(&req.y, &[]);
+    let raw = predict_gev_p1n(&model, &req, &init);
+    let raw = apply_fit_diagnostics(raw, &model, &req, diagnostics);
+    let d = ref_ppf_dict(py, &raw, model.clone(), &x, CRHPFLAT_DMGS_CPMETHOD)?;
     let pairs: Vec<_> = (0..model.nt())
         .map(|j| (0, j + 1, model.mean_t(j)))
         .collect();

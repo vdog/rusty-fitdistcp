@@ -86,7 +86,7 @@ use extendr_api::prelude::*;
 
 use fitdistcp_core::api::{
     predict, predict_analytic, predict_gamma, predict_gev, predict_gev_p1, predict_gev_p12,
-    predict_gpd, predict_invgamma, predict_invgauss, predict_norm_p1, AnalyticModel,
+    predict_gpd, predict_invgamma, predict_invgauss, predict_lnorm_p1, predict_norm_p1, predict_uniform, predict_gev_p123, predict_gev_p1n, uniform_analytic_cdfs, AnalyticModel,
     DiagnosticsRequest, FitResult, NormP1Result, PredictionRequest, RuConfig,
 };
 use fitdistcp_core::dmgs::DmgsModel;
@@ -165,7 +165,7 @@ fn real_vec(obj: &Robj, name: &str) -> Result<Vec<f64>> {
 ///
 /// Accepts both R `double` and `integer` vectors (see [`real_vec`]).
 fn opt_real_vec(obj: &Robj, name: &str) -> Result<Option<Vec<f64>>> {
-    if obj.is_null() {
+    if obj.is_null() || obj.is_na() {
         return Ok(None);
     }
     if let Some(s) = obj.as_real_slice() {
@@ -789,6 +789,30 @@ fn apply_gamma_diagnostics(
 /// Evaluate a model CDF at each prediction point using the given parameters.
 fn cdf_at<M: fitdistcp_core::dmgs::DmgsModel>(model: &M, params: &[f64], x: &[f64]) -> Vec<f64> {
     x.iter().map(|&xi| model.cdf(xi, params)).collect()
+}
+
+fn lnorm_p1_analytic_cp_cdf(model: &LnormP1, params: &[f64], x: &[f64]) -> Vec<f64> {
+    let n = model.t.len() as f64;
+    if n < 3.0 {
+        return vec![f64::NAN; x.len()];
+    }
+    let mean_t = model.mean_t();
+    let t0c = model.centered_prediction();
+    let sx: f64 = model.t.iter().map(|ti| (ti - mean_t).powi(2)).sum();
+    let sigma = params[2];
+    let muhat0 = params[0] + params[1] * t0c;
+    let sg1 = sigma * ((n - 1.0) / (n - 2.0)).sqrt();
+    let sg2 = sg1 * (1.0 + 1.0 / n + t0c * t0c / sx).sqrt();
+    x.iter()
+        .map(|&v| {
+            if v <= 0.0 {
+                0.0
+            } else {
+                fitdistcp_core::special::student_t_cdf((v.ln() - muhat0) / sg2, n - 2.0)
+                    .clamp(0.0, 1.0)
+            }
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -2332,10 +2356,9 @@ fn qunif_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nru
     let mut req = make_request(x.clone(), x, p, None, None, None);
     with_ru(&mut req, rust, nrust);
     let model = Uniform;
-    let init = model.setics(&req.y, &[]);
-    let r = predict(model, &req, &init);
+    let r = predict_uniform(&req);
     let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
-    Ok(q_cp_list(&r, ADHOC_DMGS_CPMETHOD, vec![]))
+    Ok(q_cp_list(&r, ANALYTIC_CPMETHOD, vec![]))
 }
 
 /// `unif` CP densities.
@@ -2347,10 +2370,8 @@ fn dunif_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
     let y = real_vec(&y, "y")?;
     let mut req = make_request(x, y, vec![0.5], None, None, None);
     with_ru(&mut req, rust, nrust);
-    let model = Uniform;
-    let init = model.setics(&req.y, &[]);
-    let r = predict(model, &req, &init);
-    Ok(d_cp_list(&r, ADHOC_DMGS_CPMETHOD, vec![]))
+    let r = predict_uniform(&req);
+    Ok(d_cp_list(&r, ANALYTIC_CPMETHOD, vec![]))
 }
 
 /// `unif` CP CDFs.
@@ -2362,12 +2383,9 @@ fn punif_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
     let y = real_vec(&y, "y")?;
     let mut req = make_request(x, y.clone(), vec![0.5], None, None, None);
     with_ru(&mut req, rust, nrust);
-    let model = Uniform;
-    let init = model.setics(&req.y, &[]);
-    let r = predict(model, &req, &init);
-    let ml_cdf = cdf_at(&model, &r.ml_params, &y);
-    let cp_cdf = cdf_at(&model, &r.cp_params, &y);
-    Ok(p_cp_list(&r, ml_cdf, cp_cdf, ADHOC_DMGS_CPMETHOD, vec![]))
+    let r = predict_uniform(&req);
+    let (ml_cdf, cp_cdf) = uniform_analytic_cdfs(&req.y, &y);
+    Ok(p_cp_list(&r, ml_cdf, cp_cdf, ANALYTIC_CPMETHOD, vec![]))
 }
 
 /// `unif` CP random deviates.
@@ -2379,10 +2397,8 @@ fn runif_cp(n: Robj, x: Robj, rust: Robj) -> Result<List> {
     let p: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
     let mut req = make_request(x.clone(), x, p, None, None, None);
     with_ru(&mut req, rust, n);
-    let model = Uniform;
-    let init = model.setics(&req.y, &[]);
-    let r = predict(model, &req, &init);
-    Ok(r_cp_list(&r, ADHOC_DMGS_CPMETHOD, vec![]))
+    let r = predict_uniform(&req);
+    Ok(r_cp_list(&r, ANALYTIC_CPMETHOD, vec![]))
 }
 
 /// `unif` posterior theta samples.
@@ -3299,10 +3315,11 @@ fn qlnorm_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, p: Robj, waicscores: Robj,
     let model = LnormP1::new(t, t0, n0v);
     let mean_t = model.mean_t();
     let init = model.setics(&req.y, &[]);
-    let r = predict(model.clone(), &req, &init);
+    let _ = init;
+    let r = predict_lnorm_p1(&model, &req);
     let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
     let r = decenter_fit(&r, mean_t);
-    Ok(q_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+    Ok(q_cp_list(&r, ANALYTIC_CPMETHOD, vec![]))
 }
 
 /// `lnorm_p1` CP densities.
@@ -3322,9 +3339,10 @@ fn dlnorm_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust
     let model = LnormP1::new(t, t0, n0v);
     let mean_t = model.mean_t();
     let init = model.setics(&req.y, &[]);
-    let r = predict(model, &req, &init);
+    let _ = init;
+    let r = predict_lnorm_p1(&model, &req);
     let r = decenter_fit(&r, mean_t);
-    Ok(d_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+    Ok(d_cp_list(&r, ANALYTIC_CPMETHOD, vec![]))
 }
 
 /// `lnorm_p1` CP CDFs.
@@ -3344,11 +3362,12 @@ fn plnorm_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust
     let model = LnormP1::new(t, t0, n0v);
     let mean_t = model.mean_t();
     let init = model.setics(&req.y, &[]);
-    let r = predict(model.clone(), &req, &init);
+    let _ = init;
+    let r = predict_lnorm_p1(&model, &req);
     let ml_cdf = cdf_at(&model, &r.ml_params, &y);
-    let cp_cdf = cdf_at(&model, &r.cp_params, &y);
+    let cp_cdf = lnorm_p1_analytic_cp_cdf(&model, &r.ml_params, &y);
     let r = decenter_fit(&r, mean_t);
-    Ok(p_cp_list(&r, ml_cdf, cp_cdf, RHP_DMGS_CPMETHOD, vec![]))
+    Ok(p_cp_list(&r, ml_cdf, cp_cdf, ANALYTIC_CPMETHOD, vec![]))
 }
 
 /// `lnorm_p1` CP random deviates.
@@ -3368,9 +3387,10 @@ fn rlnorm_p1_cp(n: Robj, x: Robj, t: Robj, t0: Robj, n0: Robj, rust: Robj) -> Re
     let model = LnormP1::new(t, t0, n0v);
     let mean_t = model.mean_t();
     let init = model.setics(&req.y, &[]);
-    let r = predict(model, &req, &init);
+    let _ = init;
+    let r = predict_lnorm_p1(&model, &req);
     let r = decenter_fit(&r, mean_t);
-    Ok(r_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+    Ok(r_cp_list(&r, ANALYTIC_CPMETHOD, vec![]))
 }
 
 /// `lnorm_p1` posterior theta samples.
@@ -3386,7 +3406,8 @@ fn tlnorm_p1_cp(n: Robj, x: Robj, t: Robj) -> Result<List> {
     let model = LnormP1::new(t, t0, n0v);
     let mean_t = model.mean_t();
     let init = model.setics(&req.y, &[]);
-    let r = predict(model, &req, &init);
+    let _ = init;
+    let r = predict_lnorm_p1(&model, &req);
     let r = decenter_fit(&r, mean_t);
     Ok(t_cp_list(r.theta_samples.unwrap_or_default()))
 }
@@ -4316,7 +4337,7 @@ fn qgev_p123_cp(x: Robj, t1: Robj, t2: Robj, t3: Robj, t01: Robj, t02: Robj, t03
     with_ru(&mut req, rust, nrust);
     let model = GenExtremeP123::new(t1, t2, t3, t01, t02, t03, n01v.unwrap_or(1.0), n02v.unwrap_or(1.0), n03v.unwrap_or(1.0));
     let init = model.setics(&req.y, &[]);
-    let r = predict(model.clone(), &req, &init);
+    let r = predict_gev_p123(&model, &req, &init);
     let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
     let r = decenter_fit_pairs(&r, &[(0, 1, model.mean_t1()), (2, 3, model.mean_t2()), (4, 5, model.mean_t3())]);
     Ok(q_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![]))
@@ -4340,7 +4361,7 @@ fn dgev_p123_cp(x: Robj, t1: Robj, t2: Robj, t3: Robj, t01: Robj, t02: Robj, t03
     with_ru(&mut req, rust, nrust);
     let model = GenExtremeP123::new(t1, t2, t3, t01, t02, t03, n01v.unwrap_or(1.0), n02v.unwrap_or(1.0), n03v.unwrap_or(1.0));
     let init = model.setics(&req.y, &[]);
-    let r = predict(model.clone(), &req, &init);
+    let r = predict_gev_p123(&model, &req, &init);
     let r = decenter_fit_pairs(&r, &[(0, 1, model.mean_t1()), (2, 3, model.mean_t2()), (4, 5, model.mean_t3())]);
     Ok(d_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![]))
 }
@@ -4363,7 +4384,7 @@ fn pgev_p123_cp(x: Robj, t1: Robj, t2: Robj, t3: Robj, t01: Robj, t02: Robj, t03
     with_ru(&mut req, rust, nrust);
     let model = GenExtremeP123::new(t1, t2, t3, t01, t02, t03, n01v.unwrap_or(1.0), n02v.unwrap_or(1.0), n03v.unwrap_or(1.0));
     let init = model.setics(&req.y, &[]);
-    let r = predict(model.clone(), &req, &init);
+    let r = predict_gev_p123(&model, &req, &init);
     let ml_cdf = cdf_at(&model, &r.ml_params, &y);
     let cp_cdf = cdf_at(&model, &r.cp_params, &y);
     let r = decenter_fit_pairs(&r, &[(0, 1, model.mean_t1()), (2, 3, model.mean_t2()), (4, 5, model.mean_t3())]);
@@ -4388,7 +4409,7 @@ fn rgev_p123_cp(n: Robj, x: Robj, t1: Robj, t2: Robj, t3: Robj, t01: Robj, t02: 
     with_ru(&mut req, rust, n);
     let model = GenExtremeP123::new(t1, t2, t3, t01, t02, t03, n01v.unwrap_or(1.0), n02v.unwrap_or(1.0), n03v.unwrap_or(1.0));
     let init = model.setics(&req.y, &[]);
-    let r = predict(model.clone(), &req, &init);
+    let r = predict_gev_p123(&model, &req, &init);
     let r = decenter_fit_pairs(&r, &[(0, 1, model.mean_t1()), (2, 3, model.mean_t2()), (4, 5, model.mean_t3())]);
     Ok(r_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![]))
 }
@@ -4409,7 +4430,7 @@ fn tgev_p123_cp(n: Robj, x: Robj, t1: Robj, t2: Robj, t3: Robj) -> Result<List> 
     with_ru(&mut req, true, n);
     let model = GenExtremeP123::new(t1, t2, t3, t01, t02, t03, n01v.unwrap_or(1.0), n02v.unwrap_or(1.0), n03v.unwrap_or(1.0));
     let init = model.setics(&req.y, &[]);
-    let r = predict(model.clone(), &req, &init);
+    let r = predict_gev_p123(&model, &req, &init);
     let r = decenter_fit_pairs(&r, &[(0, 1, model.mean_t1()), (2, 3, model.mean_t2()), (4, 5, model.mean_t3())]);
     Ok(t_cp_list(r.theta_samples.unwrap_or_default()))
 }
@@ -4437,7 +4458,7 @@ fn qgev_p1n_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, p: Robj, waicscores: Robj, 
     with_ru(&mut req, rust, nrust);
     let model = GenExtremeP1N::new(t, t0, n0v);
     let init = model.setics(&req.y, &[]);
-    let r = predict(model.clone(), &req, &init);
+    let r = predict_gev_p1n(&model, &req, &init);
     let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
     let pairs: Vec<_> = (0..model.nt()).map(|j| (0, j + 1, model.mean_t(j))).collect();
     let r = decenter_fit_pairs(&r, &pairs);
@@ -4458,7 +4479,7 @@ fn dgev_p1n_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust:
     with_ru(&mut req, rust, nrust);
     let model = GenExtremeP1N::new(t, t0r, n0v);
     let init = model.setics(&req.y, &[]);
-    let r = predict(model.clone(), &req, &init);
+    let r = predict_gev_p1n(&model, &req, &init);
     let pairs: Vec<_> = (0..model.nt()).map(|j| (0, j + 1, model.mean_t(j))).collect();
     let r = decenter_fit_pairs(&r, &pairs);
     Ok(d_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![]))
@@ -4478,7 +4499,7 @@ fn pgev_p1n_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust:
     with_ru(&mut req, rust, nrust);
     let model = GenExtremeP1N::new(t, t0r, n0v);
     let init = model.setics(&req.y, &[]);
-    let r = predict(model.clone(), &req, &init);
+    let r = predict_gev_p1n(&model, &req, &init);
     let ml_cdf = cdf_at(&model, &r.ml_params, &y);
     let cp_cdf = cdf_at(&model, &r.cp_params, &y);
     let pairs: Vec<_> = (0..model.nt()).map(|j| (0, j + 1, model.mean_t(j))).collect();
@@ -4500,7 +4521,7 @@ fn rgev_p1n_cp(n: Robj, x: Robj, t: Robj, t0: Robj, n0: Robj, rust: Robj) -> Res
     with_ru(&mut req, rust, n);
     let model = GenExtremeP1N::new(t, t0r, n0v);
     let init = model.setics(&req.y, &[]);
-    let r = predict(model.clone(), &req, &init);
+    let r = predict_gev_p1n(&model, &req, &init);
     let pairs: Vec<_> = (0..model.nt()).map(|j| (0, j + 1, model.mean_t(j))).collect();
     let r = decenter_fit_pairs(&r, &pairs);
     Ok(r_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![]))
@@ -4515,7 +4536,7 @@ fn tgev_p1n_cp(n: Robj, x: Robj, t: Robj) -> Result<List> {
     let mut req = make_request(x, Vec::new(), vec![0.5], None, None, None);
     with_ru(&mut req, true, n);
     let init = model.setics(&req.y, &[]);
-    let r = predict(model.clone(), &req, &init);
+    let r = predict_gev_p1n(&model, &req, &init);
     let pairs: Vec<_> = (0..model.nt()).map(|j| (0, j + 1, model.mean_t(j))).collect();
     let r = decenter_fit_pairs(&r, &pairs);
     Ok(t_cp_list(r.theta_samples.unwrap_or_default()))
