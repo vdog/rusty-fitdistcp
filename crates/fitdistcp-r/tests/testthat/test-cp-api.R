@@ -814,8 +814,17 @@ test_that("R1 diagnostics are available for gamma and predictor models", {
 
   t <- seq(-0.5, 0.5, length.out = length(x))
   z <- c(0.3, -1.2, 2.4, 0.9, -0.5, 1.7, -2.1, 0.0, 1.1, -0.8)
-  n1 <- qnorm_p1_cp(z, t, t0 = 0, p = c(0.1, 0.5, 0.9), waicscores = TRUE, logscores = TRUE)
+  n1 <- qnorm_p1_cp(z, t, t0 = 0, n0 = NULL, p = c(0.1, 0.5, 0.9), waicscores = TRUE, logscores = TRUE)
   expect_true(all(is.finite(n1$waic1)))
   expect_true(is.finite(n1$ml_oos_logscore))
   expect_true(is.finite(n1$cp_oos_logscore))
+})
+
+
+test_that("positional rust and nrust arguments remain compatible", {
+  x <- c(0.3, -1.2, 2.4, 0.9, -0.5, 1.7, -2.1, 0.0, 1.1, -0.8)
+  r <- qnorm_cp(x, c(0.1, 0.5, 0.9), TRUE, 20)
+  expect_length(r$ru_quantiles, 3)
+  expect_true(all(is.finite(r$ru_quantiles)))
+  expect_equal(r$waic1, "waicscores not selected")
 })
