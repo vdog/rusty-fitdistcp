@@ -117,8 +117,9 @@ Rules:
 ### 3.2 Bindings
 
 - **R** (`crates/fitdistcp-r/src/rust/src/lib.rs`): add `waicscores` and
-  `logscores` logical arguments to every `q***_cp` wrapper (the reference
-  signature already has them; the current wrappers drop them). Replace the
+  `logscores` logical arguments to every `q***_cp` wrapper. They are appended after
+  `rust`/`nrust` in the R wrapper signatures to preserve the existing positional
+  calling convention, while named arguments retain reference semantics. Replace the
   `WAICSCORES_NOT_SELECTED` / `LOGSCORES_NOT_SELECTED` values in
   [`q_cp_list`](crates/fitdistcp-r/src/rust/src/lib.rs:508) and
   [`q_cp_list_norm_p1`](crates/fitdistcp-r/src/rust/src/lib.rs:369) with the
@@ -126,8 +127,8 @@ Rules:
 - **Python** (`crates/fitdistcp-py/src/lib.rs`): the `waicscores`/`logscores`
   arguments are already accepted and currently discarded (`let _ = (...)`).
   Thread them into `DiagnosticsRequest` and let
-  [`put_waic`](crates/fitdistcp-py/src/lib.rs:540) /
-  [`put_logscores`](crates/fitdistcp-py/src/lib.rs:553) emit real values.
+  [`put_waic`](crates/fitdistcp-py/src/lib.rs:595) /
+  [`put_logscores`](crates/fitdistcp-py/src/lib.rs:608) emit real values.
 
 ### 3.3 Tests
 

@@ -20,7 +20,7 @@ valid_params / valid_params_for:
 Enforcement call sites (where the guard actually changes output):
 - `mle/mod.rs:277` filters candidates through `valid_params_for` (`:86` is the
   single-fit validity check)
-- `api.rs:273` (fit validity), `:822` (`degenerate_fit` flag); `revert2ml` is read at
+- `api.rs:822` (fit validity / `degenerate_fit` flag); `revert2ml` is read at
   `:811` (GEV), `:974` (GPD), `:1474` (GEV-p1), `:1570` (GEV-p12)
 - R binding `crates/fitdistcp-r/src/rust/src/lib.rs:982+` (25 `revert2ml` occurrences,
   all via the model method)
