@@ -4339,7 +4339,9 @@ fn qgev_p123_cp(x: Robj, t1: Robj, t2: Robj, t3: Robj, t01: Robj, t02: Robj, t03
     let init = model.setics(&req.y, &[]);
     let r = predict_gev_p123(&model, &req, &init);
     let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
-    let r = decenter_fit_pairs(&r, &[(0, 1, model.mean_t1()), (2, 3, model.mean_t2()), (4, 5, model.mean_t3())]);
+    // The reference `qgev_p123_cp` decenters only location and log-scale in
+    // the returned `ml_params`; its shape intercept remains centered.
+    let r = decenter_fit_pairs(&r, &[(0, 1, model.mean_t1()), (2, 3, model.mean_t2())]);
     Ok(q_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![]))
 }
 #[extendr]

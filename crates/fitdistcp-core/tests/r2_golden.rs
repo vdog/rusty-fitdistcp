@@ -6,6 +6,7 @@ use fitdistcp_core::api::{
 };
 use fitdistcp_core::dmgs::sampling::PosteriorDensity;
 use fitdistcp_core::dmgs::DmgsModel;
+use fitdistcp_core::mle::fit;
 use fitdistcp_core::models::*;
 use serde_json::Value;
 
@@ -67,13 +68,120 @@ fn t(case: &Value) -> Vec<f64> {
     vecv(case, "t")
 }
 
-#[test]
-fn r2_quantiles_match_reference_golden() {
+fn max_abs(v: &[f64]) -> f64 {
+    v.iter().map(|x| x.abs()).fold(0.0, f64::max)
+}
+
+fn minv(v: &[f64]) -> f64 {
+    v.iter().copied().fold(f64::INFINITY, f64::min)
+}
+
+fn maxv(v: &[f64]) -> f64 {
+    v.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+}
+
+fn load_cases() -> Value {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../tests/golden/r2_golden.json"
     );
-    let root: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn case<'a>(root: &'a Value, name: &str) -> &'a Value {
+    root["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["model"].as_str().unwrap() == name)
+        .unwrap()
+}
+
+/// Executable evidence for the two documented optimizer exceptions in
+/// `tests/golden/TOLERANCE.md` §9.
+///
+/// * `gev_p1n`: the reference Nelder–Mead point is not stationary; Rust started
+///   there moves to the same converged, higher-log-likelihood optimum as Rust
+///   started from the reference `setics` initialization.
+/// * `gev_p123`: both the reference and Rust paths approach an observation-level
+///   GEV support boundary with some `xi < -1`, where the likelihood is unbounded;
+///   there is no well-posed interior optimum for the reference parameterization on this fixture.
+#[test]
+fn gev_optimizer_exceptions_are_optimizer_artifacts() {
+    let root = load_cases();
+
+    let c = case(&root, "gev_p1n");
+    let y = vecv(c, "dataset");
+    let t1 = vecv(c, "t1");
+    let t2 = vecv(c, "t2");
+    let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+    let p1n = GenExtremeP1N::new(
+        vec![t1.clone(), t2.clone()],
+        vec![c["t01"].as_f64().unwrap(), c["t02"].as_f64().unwrap()],
+        vec![1.0, 1.0],
+    );
+    let mut ref_p1n = vecv(c, "ml_params");
+    ref_p1n[0] += ref_p1n[1] * mean(&t1) + ref_p1n[2] * mean(&t2);
+    let init = p1n.setics(&y, &[]);
+    let rust = fit(&p1n, &y, &init);
+    let ref_ll = p1n.loglik(&ref_p1n, &y);
+    assert!(rust.loglik > ref_ll + 0.05);
+    assert!(max_abs(&p1n.score(&rust.ml_params, &y)) < 1e-6);
+    assert!(max_abs(&p1n.score(&ref_p1n, &y)) > 0.4);
+    let restarted = fit(&p1n, &y, &ref_p1n);
+    assert!((restarted.loglik - rust.loglik).abs() < 1e-6);
+
+    let c = case(&root, "gev_p123");
+    let y = vecv(c, "dataset");
+    let t1 = vecv(c, "t1");
+    let t2 = vecv(c, "t2");
+    let t3 = vecv(c, "t3");
+    let p123 = GenExtremeP123::new(
+        t1.clone(),
+        t2.clone(),
+        t3.clone(),
+        c["t01"].as_f64().unwrap(),
+        c["t02"].as_f64().unwrap(),
+        c["t03"].as_f64().unwrap(),
+        1.0,
+        1.0,
+        1.0,
+    );
+    let mut ref_p123 = vecv(c, "ml_params");
+    ref_p123[0] += ref_p123[1] * mean(&t1);
+    ref_p123[2] += ref_p123[3] * mean(&t2);
+    // The reference `qgev_p123_cp` decenters only the location and log-scale
+    // intercepts in `ml_params`; the shape intercept is already centered.
+    let init = p123.setics(&y, &[]);
+    let rust = fit(&p123, &y, &init);
+    assert!(rust.loglik > p123.loglik(&ref_p123, &y));
+
+    let support = |model: &GenExtremeP123, params: &[f64]| {
+        let xi: Vec<f64> = (0..y.len())
+            .map(|i| model.shape(params[4], params[5], i))
+            .collect();
+        let u: Vec<f64> = y
+            .iter()
+            .enumerate()
+            .map(|(i, &yi)| {
+                1.0 + model.shape(params[4], params[5], i)
+                    * (yi - model.location(params[0], params[1], i))
+                    / model.scale(params[2], params[3], i)
+            })
+            .collect();
+        (minv(&xi), maxv(&xi), minv(&u))
+    };
+    let (ref_xi_min, _, ref_min_u) = support(&p123, &ref_p123);
+    let (rust_xi_min, _, rust_min_u) = support(&p123, &rust.ml_params);
+    assert!(ref_xi_min < -1.0);
+    assert!(rust_xi_min < -1.0);
+    assert!(ref_min_u < 1e-9);
+    assert!(rust_min_u < 1e-6);
+}
+
+#[test]
+fn r2_quantiles_match_reference_golden() {
+    let root = load_cases();
     let tol = &root["tolerance"];
     let (mlr, mla, cpr, cpa) = (
         tol["ml_rtol"].as_f64().unwrap(),
@@ -219,12 +327,13 @@ fn r2_quantiles_match_reference_golden() {
             &mut failures,
         );
     }
-    // The two high-order GEV optimizer paths are documented in TOLERANCE.md as
-    // integration-complete but not yet reference-golden: the Rust optimizer finds
-    // a higher-log-likelihood stationary point than the reference's Nelder–Mead
-    // optimum, so even the ML quantiles differ slightly. They remain exercised
-    // here for finiteness and integration coverage; every other family is held
-    // to the golden tolerance.
+    // The two high-order GEV optimizer paths are documented in TOLERANCE.md §9
+    // as reference-optimizer artifacts: `gev_p1n` is a truncated Nelder–Mead
+    // iterate rather than a stationary MLE, while `gev_p123` approaches an
+    // unbounded support-boundary likelihood with observation-level xi < -1.
+    // `gev_optimizer_exceptions_are_optimizer_artifacts` encodes that evidence.
+    // Both paths remain exercised here for finiteness and integration coverage;
+    // every other family is held to the golden tolerance.
     failures.retain(|f| {
         !(f.starts_with("gev_p1n ml[")
             || f.starts_with("gev_p1n cp[")

@@ -1,6 +1,6 @@
 # Remaining R Port — Roadmap
 
-Status: **in progress** (R1 and the R2 integration surface implemented; two R2 numerical-golden residuals documented in `tests/golden/TOLERANCE.md`). This document is the single source of truth for the
+Status: **in progress** (R1 and the R2 integration surface implemented; two R2 golden exceptions documented as reference-optimizer artifacts in `tests/golden/TOLERANCE.md`). This document is the single source of truth for the
 work that remains to reach feature parity with the reference R package
 (`fitdistcp` v0.2.3, vendored read-only at `tools/fitdistcp-ref/`).
 
@@ -41,7 +41,7 @@ What is **not** ported:
    predictor families; the port computes finite generic DMGS scores there
    (except the documented GPD CP score, which remains `NaN`) and the golden
    fixture records those reference gaps as null.
-2. ~~**26 model families** (listed in §4).~~ Implemented through core, posterior sampling, diagnostics, R/Python bindings, and the combined R2 golden fixture; two numerical-golden residuals remain documented in `tests/golden/TOLERANCE.md` §9.
+2. ~~**26 model families** (listed in §4).~~ Implemented through core, posterior sampling, diagnostics, R/Python bindings, and the combined R2 golden fixture; two numerical-golden exceptions remain documented as reference-optimizer artifacts in `tests/golden/TOLERANCE.md` §9.
 3. **Optional outputs**: `boot`/`nboot`, `pwm`, `customprior`/`extramodels`.
 4. **Model selection**: `ms_flat_1tail`, `ms_flat_2tail`, `ms_predictors_1tail`,
    `ms_predictors_2tail`.
@@ -234,8 +234,10 @@ least; implement only if a downstream consumer needs them.
 - `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check`
   stay clean.
 - The R and Python drop-in tests keep passing.
-- The two residual numerical-golden exceptions are enumerated only in
-  `tests/golden/TOLERANCE.md` §9; closing R2 fully means removing those exceptions.
+- The two numerical-golden exceptions are enumerated only in
+  `tests/golden/TOLERANCE.md` §9. They are documented reference-optimizer
+  artifacts rather than ordinary initialization gaps; closing them requires a
+  deliberate decision to change constraints or deviate from the reference.
 
 ## 5. Phase R3 — Optional outputs
 

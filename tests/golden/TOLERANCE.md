@@ -877,13 +877,36 @@ amplify through quantile inversion more than in the analytic R1 models, so the
 R2 tolerance is wider than the R1 DMGS tolerance while still catching wrong
 parameterizations, signs, centering, or support handling.
 
-**Documented residual gaps.** Two high-order GEV regression paths are integrated
-and exercised by the harness but are not yet held to reference-golden equality:
-`gev_p1n` and the six-parameter `gev_p123` path. The Rust maximum-likelihood
-optimizer finds a higher-log-likelihood stationary point than the reference's
-Nelder–Mead optimum, so even the ML quantiles differ slightly; the CP deltas
-inherit that difference. The fixture retains the reference values for these cases
-so future optimizer work can tighten the assertions without regenerating
-fixtures. All other 24 family/model paths are compared against the reference
-values above, including the analytic `lnorm_p1` path and the analytic
-`gnorm_k3` CDF derivatives.
+**Documented residual gaps: optimizer artifacts, not untried initialization.**
+Two high-order GEV regression paths are integrated and exercised by the harness
+but are not held to reference-golden equality: `gev_p1n` and the six-parameter
+`gev_p123` path. The focused initialization/multistart investigation is encoded
+in `gev_optimizer_exceptions_are_optimizer_artifacts` in the harness. Its
+conclusion is that exact reference equality would reproduce non-converged or
+ill-posed optimizer artifacts rather than improve correctness.
+
+Initialization is not the source of either gap. Rust reproduces the reference
+regression `setics` starts and initial log-likelihoods to floating-point precision:
+`gev_p1n` starts at `[10.1875000000000, 0.2144487719993, 0.5496110739343,
+1.2359689636417, 0]` with log-likelihood `-35.1883996643508`, and `gev_p123`
+starts at `[10.1875000000000, 0.4112076545828, 0, 0, 0, 0]` with log-likelihood
+`-37.4730502814453`. The divergence is optimizer stopping/acceptance, not a
+missing data-driven start.
+
+| case | Reference `optim` evidence | Rust evidence | Conclusion |
+|---|---|---|---|
+| `gev_p1n` | Default Nelder–Mead stops at the iteration limit (`convergence = 1`, 502 function evaluations) with log-likelihood `-31.2888065955604`. The score there is far from zero (maximum absolute component `2.6851295418057`). Restarting the same Nelder–Mead still hits the iteration limit but improves the log-likelihood to `-31.2167344472722`; R BFGS converges at `-31.2144195515`. | Rust converges at log-likelihood `-31.214419547011349` with maximum absolute score `4.42e-9`. Starting Rust from the reference point moves to the same Rust optimum within `1e-8` in log-likelihood. | The reference point is a truncated Nelder–Mead iterate, not a stationary MLE. Matching it exactly requires reproducing the iteration cap; multistart correctly moves away from it. |
+| `gev_p123` | Default Nelder–Mead also stops at the iteration limit (`convergence = 1`, 501 function evaluations) with log-likelihood `-30.9872506943145`; a Nelder–Mead restart improves it to `-28.9299153876704`. Its observation-level shapes span `[-1.028853680315, 0.538527507517]`, and the minimum support multiplier `u = 1 + xi (y-mu)/sigma` is only `3.71842e-13`. | The best finite Rust candidate has log-likelihood `-24.577103253228930` but does not converge. Its shapes span `[-1.321533949393, 1.212284475359]`, with minimum support multiplier approximately `4.3e-14`. | With any observation-level `xi < -1`, the GEV density is unbounded as `u -> 0+`. Both fits are approaching that support boundary, so the fixture has no well-posed interior optimum under the reference parameterization to use as a correctness target. More aggressive multistart moves farther along the unbounded direction; exact parity would require arbitrary optimizer truncation or a deliberate model/constraint change. |
+
+The fixture retains the reference values for these cases so a deliberate future
+decision about optimizer truncation, shape constraints, or reference deviation
+can be evaluated without regenerating fixtures. All other 24 family/model paths
+are compared against the reference values above, including the analytic
+`lnorm_p1` path and the analytic `gnorm_k3` CDF derivatives.
+
+*Parameter-centering note.* The reference `qgev_p123_cp` decenters only the
+location and log-scale intercepts in returned `ml_params`; the shape intercept
+remains centered even though the other `gev_p123` accessors decenter it. The R
+and Python quantile wrappers mirror that reference output quirk, and the
+log-likelihood comparison above recenters only the location and log-scale
+intercepts accordingly.

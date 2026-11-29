@@ -6089,14 +6089,9 @@ fn ppf_gev_p123_ref<'py>(
     let raw = predict_gev_p123(&model, &req, &init);
     let raw = apply_fit_diagnostics(raw, &model, &req, diagnostics);
     let d = ref_ppf_dict(py, &raw, model.clone(), &x, CRHPFLAT_DMGS_CPMETHOD)?;
-    let r = decenter_fit_pairs(
-        &raw,
-        &[
-            (0, 1, model.mean_t1()),
-            (2, 3, model.mean_t2()),
-            (4, 5, model.mean_t3()),
-        ],
-    );
+    // The reference `qgev_p123_cp` decenters only location and log-scale in
+    // the returned `ml_params`; its shape intercept remains centered.
+    let r = decenter_fit_pairs(&raw, &[(0, 1, model.mean_t1()), (2, 3, model.mean_t2())]);
     put_arr(py, &d, "ml_params", r.ml_params)?;
     put_arr(py, &d, "cp_params", r.cp_params)?;
     Ok(d)
