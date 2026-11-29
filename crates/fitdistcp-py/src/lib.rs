@@ -808,7 +808,11 @@ fn rvs_norm_ref<'py>(
         d.set_item("cp_method", ANALYTIC_CPMETHOD)?;
         return Ok(d);
     }
-    let p = rvs_uniform_probs(py, n)?;
+    let p = if mlcp {
+        rvs_uniform_probs(py, n)?
+    } else {
+        vec![0.5]
+    };
     let mut req = make_request(x.clone(), Vec::new(), p, None, None, None, None);
     req.ru = ru_config(ru, n);
     let r = predict_analytic(AnalyticModel::Norm, &req, &[0.0, 1.0], false);
@@ -908,7 +912,11 @@ fn rvs_expon_ref<'py>(
         d.set_item("cp_method", ANALYTIC_CPMETHOD)?;
         return Ok(d);
     }
-    let p = rvs_uniform_probs(py, n)?;
+    let p = if mlcp {
+        rvs_uniform_probs(py, n)?
+    } else {
+        vec![0.5]
+    };
     let mut req = make_request(x.clone(), x, p, None, None, None, None);
     req.ru = ru_config(ru, n);
     let r = predict_analytic(AnalyticModel::Expon, &req, &[1.0], false);
@@ -1009,7 +1017,11 @@ fn rvs_lnorm_ref<'py>(
         d.set_item("cp_method", ANALYTIC_CPMETHOD)?;
         return Ok(d);
     }
-    let p = rvs_uniform_probs(py, n)?;
+    let p = if mlcp {
+        rvs_uniform_probs(py, n)?
+    } else {
+        vec![0.5]
+    };
     let mut req = make_request(x.clone(), Vec::new(), p, None, None, None, None);
     req.ru = ru_config(ru, n);
     let r = predict_analytic(AnalyticModel::Lnorm, &req, &[0.0, 1.0], false);
@@ -1114,7 +1126,11 @@ fn rvs_gumbel_ref<'py>(
         d.set_item("cp_method", RHP_DMGS_CPMETHOD)?;
         return Ok(d);
     }
-    let p = rvs_uniform_probs(py, n)?;
+    let p = if mlcp {
+        rvs_uniform_probs(py, n)?
+    } else {
+        vec![0.5]
+    };
     let mut req = make_request(x.clone(), x, p, None, None, None, None);
     req.ru = ru_config(ru, n);
     let r = predict(Gumbel, &req, &[0.0, 1.0]);
@@ -1215,7 +1231,11 @@ fn rvs_weibull_ref<'py>(
         d.set_item("cp_method", RHP_DMGS_CPMETHOD)?;
         return Ok(d);
     }
-    let p = rvs_uniform_probs(py, n)?;
+    let p = if mlcp {
+        rvs_uniform_probs(py, n)?
+    } else {
+        vec![0.5]
+    };
     let mut req = make_request(x.clone(), x, p, None, None, None, None);
     req.ru = ru_config(ru, n);
     let r = predict(Weibull, &req, &[1.0, 1.0]);
@@ -1331,7 +1351,11 @@ fn rvs_gamma_ref<'py>(
         d.set_item("cp_method", ADHOC_DMGS_CPMETHOD)?;
         return Ok(d);
     }
-    let p = rvs_uniform_probs(py, n)?;
+    let p = if mlcp {
+        rvs_uniform_probs(py, n)?
+    } else {
+        vec![0.5]
+    };
     let mut req = make_request(x.clone(), x, p, None, None, None, None);
     req.ru = ru_config(ru, n);
     let r = predict_gamma(&req, &[1.0, 1.0]);
@@ -1468,7 +1492,11 @@ fn rvs_genextreme_ref<'py>(
         d.set_item("cp_method", CRHPFLAT_DMGS_CPMETHOD)?;
         return Ok(d);
     }
-    let p = rvs_uniform_probs(py, n)?;
+    let p = if mlcp {
+        rvs_uniform_probs(py, n)?
+    } else {
+        vec![0.5]
+    };
     let req = make_request(x.clone(), x, p, None, None, None, None);
     let r = predict_gev(GenExtreme, &req, &[0.0, 1.0, 0.0], 0.01);
     ref_rvs_dict(py, &r, CRHPFLAT_DMGS_CPMETHOD)
@@ -1631,7 +1659,11 @@ fn rvs_genpareto_ref<'py>(
         d.set_item("cp_method", CRHPFLAT_DMGS_CPMETHOD)?;
         return Ok(d);
     }
-    let p = rvs_uniform_probs(py, n)?;
+    let p = if mlcp {
+        rvs_uniform_probs(py, n)?
+    } else {
+        vec![0.5]
+    };
     let mut req = make_request(x.clone(), x, p, None, None, None, None);
     req.ru = ru_config(ru, n);
     let init = GenPareto.setics(&req.y, &[0.0, 0.0]);
@@ -1872,7 +1904,11 @@ fn rvs_genextreme_p1_ref<'py>(
     let t0 = maket0(&t, t0, n0)?;
     let model = GenExtremeP1::new(t, t0, n0.unwrap_or(1.0));
     let mean_t = model.mean_t();
-    let p = rvs_uniform_probs(py, n)?;
+    let p = if mlcp {
+        rvs_uniform_probs(py, n)?
+    } else {
+        vec![0.5]
+    };
     let mut req = make_request(x.clone(), x, p, None, None, None, None);
     req.ru = ru_config(ru, n);
     let r = decenter_fit(
@@ -2143,7 +2179,11 @@ fn rvs_genextreme_p12_ref<'py>(
     let model = GenExtremeP12::new(t1, t2, t01, t02, n01.unwrap_or(1.0), n02.unwrap_or(1.0));
     let mean_t1 = model.mean_t1();
     let mean_t2 = model.mean_t2();
-    let p = rvs_uniform_probs(py, n)?;
+    let p = if mlcp {
+        rvs_uniform_probs(py, n)?
+    } else {
+        vec![0.5]
+    };
     let mut req = make_request(x.clone(), x, p, None, None, None, None);
     req.ru = ru_config(ru, n);
     let r = decenter_fit_p12(

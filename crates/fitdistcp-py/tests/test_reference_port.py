@@ -349,3 +349,12 @@ def test_reference_ru_predictive_fields_are_numeric_when_enabled():
     assert np.all(np.isfinite(q["ru_quantiles"]))
     assert np.all(np.isfinite(d["ru_pdf"]))
     assert np.all(np.isfinite(c["ru_cdf"]))
+
+
+def test_reference_posterior_only_rvs_does_not_advance_numpy_rng():
+    x = np.array([0.3, -1.2, 2.4, 0.9, -0.5, 1.7, -2.1, 0.0, 1.1, -0.8])
+    np.random.seed(123)
+    before = np.random.get_state()[1].copy()
+    rusty_fitdistcp.norm.rvs(8, x, ru=True, mlcp=False)
+    after = np.random.get_state()[1]
+    assert np.array_equal(before, after)
