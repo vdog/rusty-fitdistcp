@@ -84,6 +84,13 @@ text = re.sub(
     'serde = { version = "1", features = ["derive"] }',
     text, flags=re.M)
 
+# `num-rational` likewise needs its `num-bigint` feature for exact rational
+# conversion in the GEV posterior propriety guard.
+text = re.sub(
+    r'^num-rational\s*=\s*\{\s*workspace\s*=\s*true\s*\}',
+    'num-rational = { version = "0.4", features = ["num-bigint"] }',
+    text, flags=re.M)
+
 # Drop the [dev-dependencies] section and the [[bench]] targets: they are not
 # needed to build the R package and would pull criterion/rand into the vendor
 # tree.
