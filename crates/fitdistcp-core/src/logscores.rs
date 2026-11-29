@@ -312,6 +312,11 @@ where
         }
         let submodel = make_submodel(i);
         let integ = DmgsIntegrator::new(submodel.clone());
+        // Warm-start every fold from the full-data initial values. The
+        // reference refits from `setics`; for the GEV predictor models those
+        // values are ordinary regression/scale starting points, so either
+        // choice converges to the same fold MLE and this avoids an unstable
+        // zero-valued GEV shape start.
         let mle = crate::mle::fit(&submodel, &x1, init);
         ml_oos += submodel.pdf(x[i], &mle.ml_params).max(eps).ln();
         cp_oos += integ.cp_pdf(&mle.ml_params, &x1, &[x[i]])[0].max(eps).ln();
@@ -432,7 +437,9 @@ mod tests {
     }
     #[test]
     fn exponential_logscores_avoid_power_overflow() {
-        let x = vec![1.0; 200];
+        let mut x = vec![1.0e150; 200];
+        x[0] = 2.0e150;
+        x[1] = 0.5e150;
         let ls = crate::models::Exponential.diagnostic_logscores(&x, &[1.0]);
         assert!(ls.cp_oos_logscore.is_finite());
     }

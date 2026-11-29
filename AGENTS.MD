@@ -25,7 +25,14 @@ Enforcement call sites (where the guard actually changes output):
 - R binding `crates/fitdistcp-r/src/rust/src/lib.rs:982+` (25 `revert2ml` occurrences,
   all via the model method)
 - Py binding `crates/fitdistcp-py/src/lib.rs:1480+` (24 occurrences);
-  note `:1608` and `:1641` use raw `shape <= -1.0` instead of the model method.
+  note `:1668` and `:1701` use raw `shape <= -1.0` instead of the model method.
+
+Diagnostics entry points (R1):
+- `api.rs:84` (`DiagnosticsRequest`), `:230` (`FitResult::with_diagnostics`),
+  `:258` (`with_diagnostics_at_params` for gamma's scale parameterization),
+  `:1212` (`NormP1Result::with_diagnostics`)
+- model hooks: `logscores.rs` (`DiagnosticsLogScores`) and `waic.rs`
+  (`DiagnosticsWaic`); predictor models use observation-wise density evaluation.
 
 Ignore: `crates/fitdistcp-r/src/rust/fitdistcp-core/**` (vendored copy — edit the top-level
 crate only), plus `target/`, `.venv/`, `__pycache__/`, `*.so`, `*.rlib`.

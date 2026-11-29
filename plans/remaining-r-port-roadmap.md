@@ -100,12 +100,17 @@ Rules:
   with `lddi = normalized_ldd(params, y)⁻¹`, `lddd = normalized_lddd(params, y)`,
   `lambdad = log_prior_slope(params)` — the same three quantities
   `DmgsIntegrator::cp_pdf` already builds.
-- `ml_oos_logscore`/`cp_oos_logscore` come from `logscores(model, y, init)`.
-  The **normal** uses `norm_logscores(y)` (analytic Student-t CP), matching the
-  reference `norm_logscores`.
-- The **GPD has no log score** in the reference (`qgpd_k1_cp` never calls a
-  `gpd_k1_logscores`); `cp_oos_logscore` stays `NaN` for the GPD and the
-  `ms_flat_1tail` weight vector treats it as `NA`.
+- Log scores use the `DiagnosticsLogScores` hook. Homogeneous models default
+  to `logscores(model, y, init)`; `norm`, `lnorm`, `exp`, and `norm_p1`
+  override it with their reference analytic leave-one-out forms, and GEV
+  predictor models override it to subset/re-center predictors per fold.
+- WAIC uses the parallel `DiagnosticsWaic` hook so predictor models evaluate
+  observation-wise densities at `t_i`/`t1_i`/`t2_i` rather than always at the
+  prediction point.
+- The **GPD has no calibrating-prior log score** in the reference
+  (`qgpd_k1_cp` never calls a `gpd_k1_logscores`); its generic maximum-
+  likelihood leave-one-out score remains finite, `cp_oos_logscore` stays `NaN`,
+  and the `ms_flat_1tail` weight vector treats that CP score as `NA`.
 - When `cfg.waic == false` the fields stay `None` and the binding emits the
   reference placeholder string, so `waicscores = FALSE` output is unchanged.
 
@@ -115,8 +120,8 @@ Rules:
   `logscores` logical arguments to every `q***_cp` wrapper (the reference
   signature already has them; the current wrappers drop them). Replace the
   `WAICSCORES_NOT_SELECTED` / `LOGSCORES_NOT_SELECTED` values in
-  [`q_cp_list`](crates/fitdistcp-r/src/rust/src/lib.rs:493) and
-  [`q_cp_list_norm_p1`](crates/fitdistcp-r/src/rust/src/lib.rs:354) with the
+  [`q_cp_list`](crates/fitdistcp-r/src/rust/src/lib.rs:508) and
+  [`q_cp_list_norm_p1`](crates/fitdistcp-r/src/rust/src/lib.rs:369) with the
   computed values, falling back to the placeholder when not requested.
 - **Python** (`crates/fitdistcp-py/src/lib.rs`): the `waicscores`/`logscores`
   arguments are already accepted and currently discarded (`let _ = (...)`).
@@ -138,8 +143,8 @@ Rules:
 
 - All 11 families return finite `waic1`/`waic2`; the eight families whose
   reference implements log scores match them within the documented tolerance,
-  and the remaining generic-DMGS log scores are finite except the documented
-  GPD CP `NaN`.
+  the remaining generic-DMGS log scores are finite, and the GPD CP score is
+  `NaN` exactly as specified in §3.1.
 - `waicscores = FALSE` / `logscores = FALSE` output is byte-identical to today.
 
 ## 4. Phase R2 — The 26 missing families, in groups
@@ -363,7 +368,7 @@ Update this table as each phase lands.
 | Area | Reference | Ported | Phase | Binding |
 |---|---|---|---|---|
 | Families | 26 + 11 | 11 | R2 | R + Python |
-| WAIC / log scores | all | none wired | R1 | R + Python |
+| WAIC / log scores | all | wired for existing 11 | R1 done | R + Python |
 | Bootstrap | all | placeholder | R3 | R + Python |
 | PWM | GEV | placeholder | R3 | R + Python |
 | Custom prior / extramodels | GEV, GPD | placeholder | R3 | R + Python |
