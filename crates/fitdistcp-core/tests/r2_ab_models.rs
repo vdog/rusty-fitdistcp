@@ -310,3 +310,27 @@ fn uniform_large_sample_predictions_do_not_overflow() {
         "cp={cp:?}"
     );
 }
+
+#[test]
+fn uniform_single_observation_is_degenerate_not_bogus() {
+    let req = fitdistcp_core::api::PredictionRequest {
+        y: vec![2.0],
+        x: vec![1.0, 2.0, 3.0],
+        p: vec![0.1, 0.5, 0.9],
+        t: None,
+        t0: None,
+        n0: None,
+        means: None,
+        ru: None,
+    };
+    let r = fitdistcp_core::api::predict_uniform(&req);
+    assert!(r.degenerate_fit);
+    assert!(!r.convergence.is_converged());
+    assert!(r.ml_quantiles.iter().all(|v| v.is_nan()));
+    assert!(r.cp_quantiles.iter().all(|v| v.is_nan()));
+    assert!(r.ml_pdf.iter().all(|v| v.is_nan()));
+    assert!(r.cp_pdf.iter().all(|v| v.is_nan()));
+    let (ml, cp) = fitdistcp_core::api::uniform_analytic_cdfs(&req.y, &req.x);
+    assert!(ml.iter().all(|v| v.is_nan()));
+    assert!(cp.iter().all(|v| v.is_nan()));
+}

@@ -689,6 +689,9 @@ pub fn uniform_analytic_cdfs(y: &[f64], x: &[f64]) -> (Vec<f64>, Vec<f64>) {
     let min = y.iter().copied().fold(f64::INFINITY, f64::min);
     let max = y.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let range = max - min;
+    if y.len() < 2 || range <= 0.0 || !range.is_finite() {
+        return (vec![f64::NAN; x.len()], vec![f64::NAN; x.len()]);
+    }
     let nm1 = n - 1.0;
     let np1 = n + 1.0;
     let mut ml = Vec::with_capacity(x.len());
@@ -719,46 +722,68 @@ pub fn predict_uniform(req: &PredictionRequest) -> FitResult {
     let min = y.iter().copied().fold(f64::INFINITY, f64::min);
     let max = y.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let range = max - min;
-    let ml_value = -(y.len() as f64) * range.ln();
-    let mean = 0.5 * (min + max);
-    let ml_quantiles: Vec<f64> = req.p.iter().map(|&p| min + p * range).collect();
+    let degenerate_fit = y.len() < 2 || range <= 0.0 || !range.is_finite();
+    let ml_value = if degenerate_fit {
+        f64::NAN
+    } else {
+        -(y.len() as f64) * range.ln()
+    };
+    let mean = if degenerate_fit {
+        f64::NAN
+    } else {
+        0.5 * (min + max)
+    };
+    let ml_quantiles: Vec<f64> = if degenerate_fit {
+        vec![f64::NAN; req.p.len()]
+    } else {
+        req.p.iter().map(|&p| min + p * range).collect()
+    };
     let nm1 = n - 1.0;
     let np1 = n + 1.0;
     // Algebraically cancel the endpoint range powers before exponentiating:
     // direct evaluation of range^(n-1) overflows for ordinary large samples
     // even though every posterior predictive quantity is finite.
-    let cp_quantiles: Vec<f64> = req
-        .p
-        .iter()
-        .map(|&p| {
-            if p <= 1.0 / np1 {
-                max - range / (p * np1).powf(1.0 / nm1)
-            } else if p <= n / np1 {
-                min + range * ((p * np1 - 1.0) / nm1)
-            } else {
-                min + range / ((1.0 - p) * np1).powf(1.0 / nm1)
-            }
-        })
-        .collect();
-    let ml_pdf: Vec<f64> = req
-        .x
-        .iter()
-        .map(|&v| if v < min || v > max { 0.0 } else { 1.0 / range })
-        .collect();
-    let cp_pdf: Vec<f64> = req
-        .x
-        .iter()
-        .map(|&v| {
-            let aa = v.max(max);
-            let bb = v.min(min);
-            let amb = aa - bb;
-            if amb <= 0.0 {
-                0.0
-            } else {
-                ((n - 1.0) * range.ln() - n * amb.ln() + ((n - 1.0) / (n + 1.0)).ln()).exp()
-            }
-        })
-        .collect();
+    let cp_quantiles: Vec<f64> = if degenerate_fit {
+        vec![f64::NAN; req.p.len()]
+    } else {
+        req.p
+            .iter()
+            .map(|&p| {
+                if p <= 1.0 / np1 {
+                    max - range / (p * np1).powf(1.0 / nm1)
+                } else if p <= n / np1 {
+                    min + range * ((p * np1 - 1.0) / nm1)
+                } else {
+                    min + range / ((1.0 - p) * np1).powf(1.0 / nm1)
+                }
+            })
+            .collect()
+    };
+    let ml_pdf: Vec<f64> = if degenerate_fit {
+        vec![f64::NAN; req.x.len()]
+    } else {
+        req.x
+            .iter()
+            .map(|&v| if v < min || v > max { 0.0 } else { 1.0 / range })
+            .collect()
+    };
+    let cp_pdf: Vec<f64> = if degenerate_fit {
+        vec![f64::NAN; req.x.len()]
+    } else {
+        req.x
+            .iter()
+            .map(|&v| {
+                let aa = v.max(max);
+                let bb = v.min(min);
+                let amb = aa - bb;
+                if amb <= 0.0 {
+                    0.0
+                } else {
+                    ((n - 1.0) * range.ln() - n * amb.ln() + ((n - 1.0) / (n + 1.0)).ln()).exp()
+                }
+            })
+            .collect()
+    };
     FitResult {
         ml_pdf,
         cp_pdf,
@@ -779,11 +804,15 @@ pub fn predict_uniform(req: &PredictionRequest) -> FitResult {
         waic2: None,
         ml_oos_logscore: None,
         cp_oos_logscore: None,
-        convergence: Convergence::Converged,
+        convergence: if degenerate_fit {
+            Convergence::Failed
+        } else {
+            Convergence::Converged
+        },
         small_n: y.len() < 10,
         start: vec![min, max],
         cp_monotone_clamped: false,
-        degenerate_fit: false,
+        degenerate_fit,
         unsupported_record: false,
         ru_quantiles: None,
         ru_pdf: None,
