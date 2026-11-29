@@ -161,6 +161,25 @@ implements the DMGS expansion, so the apples-to-apples comparison is against the
 reference's own DMGS CP (`cp_quantiles_dmgs`) evaluated at the same parameters.
 Observed residual `4.8e-7`.
 
+### 3.9 Diagnostics golden (R1 WAIC / leave-one-out log scores)
+
+| Constant | rtol | atol | Applies to |
+|---|---|---|---|
+| `DIAG_RTOL` / `DIAG_ATOL` | `2e-3` | `2e-3` | WAIC1/WAIC2 and leave-one-out log scores in `diagnostics_golden`. |
+
+**Rationale.** WAIC and the generic DMGS log scores are leave-one-out
+refit/integration quantities, so they amplify the same optimizer stopping-point
+differences documented in §3.2 across `n` separate fits. The `2e-3` mixed
+tolerance is looser than the single-fit parameter tolerance but still catches a
+wrong parameterization, sign, or density-derivative path. `norm`, `expon`,
+`lnorm`, and `norm_p1` use reference analytic forms and generally agree much
+more tightly. The reference does not expose log scores for GEV/GPD/GEV predictor
+families; those fixture fields are null and binding tests assert finiteness
+instead. `norm_p1` folds with fewer than three training observations cannot fit
+the three-parameter regression and are skipped; if no fold is scoreable the
+score is `NaN`, which is a documented small-sample limitation rather than a
+reference mismatch.
+
 ### 3.9 Gamma CP (reference `(shape, scale)` parameterization)
 
 | Constant | rtol | atol | Applies to |

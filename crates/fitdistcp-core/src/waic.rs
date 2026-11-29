@@ -53,6 +53,7 @@
 use nalgebra::DMatrix;
 
 use crate::dmgs::{dmgs_scalar, DmgsIntegrator, DmgsModel};
+use crate::models::Derivatives;
 
 /// The two WAIC variants, each a 3-vector `[lppd, -pwaic, lppd - pwaic]`.
 ///
@@ -79,10 +80,13 @@ pub struct Waic {
 /// The density `fhatx` and its first/second parameter derivatives `f1f`/`f2f`
 /// are computed from the model's [`DmgsModel`] hooks, exactly as the reference
 /// `*_waic` helpers do.
-pub fn make_waic<M: DmgsModel + Copy + Sync>(
+#[allow(clippy::too_many_arguments)]
+fn make_waic_from_density<M: DmgsModel + Clone + Sync>(
     model: &M,
-    params: &[f64],
     x: &[f64],
+    fhatx: &[f64],
+    f1f: &[f64],
+    f2f: &[f64],
     lddi: &DMatrix<f64>,
     lddd: &[f64],
     lambdad: &[f64],
@@ -91,22 +95,6 @@ pub fn make_waic<M: DmgsModel + Copy + Sync>(
     let nx = x.len();
     let nxf = nx as f64;
     let eps = f64::EPSILON;
-
-    // fhatx, f1f (dim × nx), f2f (dim × dim × nx), row-major.
-    let mut fhatx = vec![0.0; nx];
-    let mut f1f = vec![0.0; dim * nx];
-    let mut f2f = vec![0.0; dim * dim * nx];
-    for (i, &xi) in x.iter().enumerate() {
-        fhatx[i] = model.pdf(xi, params);
-        let d1 = model.density_first_derivs(params, xi);
-        let d2 = model.density_second_derivs(params, xi);
-        for j in 0..dim {
-            f1f[j * nx + i] = d1[j];
-        }
-        for jk in 0..dim * dim {
-            f2f[jk * nx + i] = d2[jk];
-        }
-    }
 
     let lfhatx: Vec<f64> = fhatx.iter().map(|&f| f.ln()).collect();
     let fhatxsq: Vec<f64> = fhatx.iter().map(|&f| f * f).collect();
@@ -124,8 +112,8 @@ pub fn make_waic<M: DmgsModel + Copy + Sync>(
     }
 
     // --- lppd: dq = dmgs(lddi, lddd, f1f, lambdad, f2f, dim) / nx. ---
-    let integ = DmgsIntegrator::new(*model);
-    let dq_lppd = integ.dmgs_expansion(lddi, lddd, &f1f, lambdad, &f2f, dim, nx);
+    let integ = DmgsIntegrator::new(model.clone());
+    let dq_lppd = integ.dmgs_expansion(lddi, lddd, f1f, lambdad, f2f, dim, nx);
     let mut logf1_rhp = vec![0.0; nx];
     for i in 0..nx {
         let dqq = (fhatx[i] + dq_lppd[i] / nxf).max(eps);
@@ -183,6 +171,172 @@ pub fn make_waic<M: DmgsModel + Copy + Sync>(
     waic2[2] = waic2[0] + waic2[1];
 
     Waic { waic1, waic2 }
+}
+
+/// Compute the WAIC variants for a model (reference `utils.py::make_waic`).
+///
+/// # Arguments
+///
+/// - `model`: the fitted model (supplies the density derivatives).
+/// - `params`: the fitted parameters.
+/// - `x`: the data points at which the WAIC is evaluated (the reference `x`).
+/// - `lddi`: the inverse normalized observed information `ldd⁻¹`.
+/// - `lddd`: the normalized third-derivative tensor (row-major `p³`).
+/// - `lambdad`: the log-prior slope `pidopi` (the reference `lambdad_rhp`).
+///
+/// The density `fhatx` and its first/second parameter derivatives `f1f`/`f2f`
+/// are computed from the model's [`DmgsModel`] hooks, exactly as the reference
+/// `*_waic` helpers do.
+pub fn make_waic<M: DmgsModel + Clone + Sync>(
+    model: &M,
+    params: &[f64],
+    x: &[f64],
+    lddi: &DMatrix<f64>,
+    lddd: &[f64],
+    lambdad: &[f64],
+) -> Waic {
+    let dim = model.n_params();
+    let nx = x.len();
+    let mut fhatx = vec![0.0; nx];
+    let mut f1f = vec![0.0; dim * nx];
+    let mut f2f = vec![0.0; dim * dim * nx];
+    for (i, &xi) in x.iter().enumerate() {
+        fhatx[i] = model.pdf(xi, params);
+        let d1 = model.density_first_derivs(params, xi);
+        let d2 = model.density_second_derivs(params, xi);
+        for j in 0..dim {
+            f1f[j * nx + i] = d1[j];
+        }
+        for jk in 0..dim * dim {
+            f2f[jk * nx + i] = d2[jk];
+        }
+    }
+    make_waic_from_density(model, x, &fhatx, &f1f, &f2f, lddi, lddd, lambdad)
+}
+
+fn fill_density_arrays<M, F>(
+    dim: usize,
+    x: &[f64],
+    params: &[f64],
+    mut model_at: F,
+) -> (Vec<f64>, Vec<f64>, Vec<f64>)
+where
+    M: DmgsModel,
+    F: FnMut(usize) -> M,
+{
+    let nx = x.len();
+    let mut fhatx = vec![0.0; nx];
+    let mut f1f = vec![0.0; dim * nx];
+    let mut f2f = vec![0.0; dim * dim * nx];
+    for (i, &xi) in x.iter().enumerate() {
+        let model = model_at(i);
+        fhatx[i] = model.pdf(xi, params);
+        let d1 = model.density_first_derivs(params, xi);
+        let d2 = model.density_second_derivs(params, xi);
+        for j in 0..dim {
+            f1f[j * nx + i] = d1[j];
+        }
+        for jk in 0..dim * dim {
+            f2f[jk * nx + i] = d2[jk];
+        }
+    }
+    (fhatx, f1f, f2f)
+}
+
+/// Model-specific WAIC hook used by the diagnostics wiring.
+///
+/// Homogeneous models use [`make_waic`] directly. Predictor models override it
+/// because the reference evaluates observation `i` at its own predictor value,
+/// whereas the predictive `DmgsModel` density hooks normally evaluate at the
+/// prediction point `t0`.
+pub trait DiagnosticsWaic: DmgsModel + Clone + Sync {
+    /// Compute WAIC for this fitted model.
+    fn diagnostics_waic(
+        &self,
+        params: &[f64],
+        x: &[f64],
+        lddi: &DMatrix<f64>,
+        lddd: &[f64],
+        lambdad: &[f64],
+    ) -> Waic {
+        make_waic(self, params, x, lddi, lddd, lambdad)
+    }
+}
+
+macro_rules! generic_diagnostics_waic {
+    ($($ty:ty),* $(,)?) => {
+        $(impl DiagnosticsWaic for $ty {})*
+    };
+}
+
+generic_diagnostics_waic!(
+    crate::models::Exponential,
+    crate::models::Gamma,
+    crate::models::GammaScale,
+    crate::models::GenExtreme,
+    crate::models::GenPareto,
+    crate::models::Gumbel,
+    crate::models::LogNormal,
+    crate::models::Normal,
+    crate::models::Weibull,
+);
+
+impl DiagnosticsWaic for crate::models::NormalP1 {
+    fn diagnostics_waic(
+        &self,
+        params: &[f64],
+        x: &[f64],
+        lddi: &DMatrix<f64>,
+        lddd: &[f64],
+        lambdad: &[f64],
+    ) -> Waic {
+        let dim = self.n_params();
+        let (fhatx, f1f, f2f) = fill_density_arrays(dim, x, params, |i| {
+            let mut model = self.clone();
+            model.t0 = self.t[i];
+            model
+        });
+        make_waic_from_density(self, x, &fhatx, &f1f, &f2f, lddi, lddd, lambdad)
+    }
+}
+
+impl DiagnosticsWaic for crate::models::GenExtremeP1 {
+    fn diagnostics_waic(
+        &self,
+        params: &[f64],
+        x: &[f64],
+        lddi: &DMatrix<f64>,
+        lddd: &[f64],
+        lambdad: &[f64],
+    ) -> Waic {
+        let dim = self.n_params();
+        let (fhatx, f1f, f2f) = fill_density_arrays(dim, x, params, |i| {
+            let mut model = self.clone();
+            model.t0 = self.t[i];
+            model
+        });
+        make_waic_from_density(self, x, &fhatx, &f1f, &f2f, lddi, lddd, lambdad)
+    }
+}
+
+impl DiagnosticsWaic for crate::models::GenExtremeP12 {
+    fn diagnostics_waic(
+        &self,
+        params: &[f64],
+        x: &[f64],
+        lddi: &DMatrix<f64>,
+        lddd: &[f64],
+        lambdad: &[f64],
+    ) -> Waic {
+        let dim = self.n_params();
+        let (fhatx, f1f, f2f) = fill_density_arrays(dim, x, params, |i| {
+            let mut model = self.clone();
+            model.t01 = self.t1[i];
+            model.t02 = self.t2[i];
+            model
+        });
+        make_waic_from_density(self, x, &fhatx, &f1f, &f2f, lddi, lddd, lambdad)
+    }
 }
 
 /// The scalar DMGS correction for a scalar function of the parameters.

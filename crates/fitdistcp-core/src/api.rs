@@ -79,6 +79,15 @@ pub struct RuConfig {
     pub seed: u64,
 }
 
+/// Which optional fitted-model diagnostics to compute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DiagnosticsRequest {
+    /// Compute WAIC1/WAIC2.
+    pub waic: bool,
+    /// Compute leave-one-out ML/CP log-scores.
+    pub logscores: bool,
+}
+
 /// Full result of a calibrated-prior (CP) prediction, shared by both bindings.
 ///
 /// Mirrors the §5.1/§5.2 return fields: MLE and CP predictive densities and
@@ -209,6 +218,76 @@ pub struct FitResult {
     pub theta_samples: Option<Vec<Vec<f64>>>,
     /// Number of posterior samples requested/generated (`ru_nsamples`).
     pub ru_nsamples: Option<usize>,
+}
+
+impl FitResult {
+    /// Populate the optional WAIC and leave-one-out log-score diagnostics.
+    ///
+    /// WAIC uses the same normalized observed information, third derivatives,
+    /// and log-prior slope as the DMGS expansion. Log-scores use each model's
+    /// reference-matching leave-one-out implementation; predictor models subset
+    /// and re-center their predictors inside that implementation.
+    pub fn with_diagnostics<M>(
+        self,
+        model: &M,
+        req: &PredictionRequest,
+        cfg: &DiagnosticsRequest,
+    ) -> Self
+    where
+        M: crate::dmgs::DmgsModel
+            + crate::logscores::DiagnosticsLogScores
+            + crate::waic::DiagnosticsWaic
+            + Clone
+            + Sync,
+    {
+        let init = if self.start.len() == crate::models::Derivatives::n_params(model) {
+            self.start.clone()
+        } else {
+            vec![0.0; crate::models::Derivatives::n_params(model)]
+        };
+        let params = self.ml_params.clone();
+        self.with_diagnostics_at_params(model, req, cfg, &params, &init)
+    }
+
+    /// [`with_diagnostics`](Self::with_diagnostics) with explicit parameter and
+    /// leave-one-out-refit starting vectors.
+    ///
+    /// This is needed by models whose public MLE parameter vector differs from
+    /// the parameterization used for the DMGS expansion (notably the gamma's
+    /// `(shape, rate)` fit versus the reference's `(shape, scale)` expansion).
+    pub fn with_diagnostics_at_params<M>(
+        mut self,
+        model: &M,
+        req: &PredictionRequest,
+        cfg: &DiagnosticsRequest,
+        params: &[f64],
+        logscore_init: &[f64],
+    ) -> Self
+    where
+        M: crate::dmgs::DmgsModel
+            + crate::logscores::DiagnosticsLogScores
+            + crate::waic::DiagnosticsWaic
+            + Clone
+            + Sync,
+    {
+        if cfg.waic {
+            let integ = crate::dmgs::DmgsIntegrator::new(model.clone());
+            let ldd = integ.normalized_ldd(params, &req.y);
+            if let Some(lddi) = ldd.try_inverse() {
+                let lddd = integ.normalized_lddd(params, &req.y);
+                let lambdad = integ.log_prior_slope(params);
+                let waic = model.diagnostics_waic(params, &req.y, &lddi, &lddd, &lambdad);
+                self.waic1 = Some(waic.waic1);
+                self.waic2 = Some(waic.waic2);
+            }
+        }
+        if cfg.logscores {
+            let scores = model.diagnostic_logscores(&req.y, logscore_init);
+            self.ml_oos_logscore = Some(scores.ml_oos_logscore);
+            self.cp_oos_logscore = Some(scores.cp_oos_logscore);
+        }
+        self
+    }
 }
 
 /// The minimum number of non-zero years below which a GEV record is flagged
@@ -1111,6 +1190,14 @@ pub struct NormP1Result {
     /// predictive mean is also the location `muhat0` (reference `norm.py`:
     /// `rh_mean = v1hat`).
     pub cp_mean: f64,
+    /// WAIC variant 1, the 3-vector `[lppd, -pwaic1, sum]`.
+    pub waic1: Option<[f64; 3]>,
+    /// WAIC variant 2, the 3-vector `[lppd, -pwaic2, sum]`.
+    pub waic2: Option<[f64; 3]>,
+    /// Leave-one-out MLE out-of-sample log-score.
+    pub ml_oos_logscore: Option<f64>,
+    /// Leave-one-out CP out-of-sample log-score.
+    pub cp_oos_logscore: Option<f64>,
     /// Posterior-sampling fields, matching [`FitResult`].
     pub ru_quantiles: Option<Vec<f64>>,
     pub ru_pdf: Option<Vec<f64>>,
@@ -1118,6 +1205,45 @@ pub struct NormP1Result {
     pub ru_deviates: Option<Vec<f64>>,
     pub theta_samples: Option<Vec<Vec<f64>>>,
     pub ru_nsamples: Option<usize>,
+}
+
+impl NormP1Result {
+    /// Populate the optional WAIC and leave-one-out log-score diagnostics.
+    pub fn with_diagnostics(
+        mut self,
+        model: &crate::models::NormalP1,
+        req: &PredictionRequest,
+        cfg: &DiagnosticsRequest,
+    ) -> Self {
+        if cfg.waic {
+            let integ = crate::dmgs::DmgsIntegrator::new(model.clone());
+            let ldd = integ.normalized_ldd(&self.ml_params, &req.y);
+            if let Some(lddi) = ldd.try_inverse() {
+                let lddd = integ.normalized_lddd(&self.ml_params, &req.y);
+                let lambdad = integ.log_prior_slope(&self.ml_params);
+                let waic = crate::waic::DiagnosticsWaic::diagnostics_waic(
+                    model,
+                    &self.ml_params,
+                    &req.y,
+                    &lddi,
+                    &lddd,
+                    &lambdad,
+                );
+                self.waic1 = Some(waic.waic1);
+                self.waic2 = Some(waic.waic2);
+            }
+        }
+        if cfg.logscores {
+            let scores = crate::logscores::DiagnosticsLogScores::diagnostic_logscores(
+                model,
+                &req.y,
+                &self.ml_params,
+            );
+            self.ml_oos_logscore = Some(scores.ml_oos_logscore);
+            self.cp_oos_logscore = Some(scores.cp_oos_logscore);
+        }
+        self
+    }
 }
 
 /// Fit a `norm_p1` model and build the **analytic** CP prediction result.
@@ -1253,6 +1379,10 @@ pub fn predict_norm_p1(model: &crate::models::NormalP1, req: &PredictionRequest)
         // `ml_mean = v1hat`, `rh_mean = v1hat`).
         ml_mean: muhat0,
         cp_mean: muhat0,
+        waic1: None,
+        waic2: None,
+        ml_oos_logscore: None,
+        cp_oos_logscore: None,
         ru_quantiles: None,
         ru_pdf: None,
         ru_cdf: None,
