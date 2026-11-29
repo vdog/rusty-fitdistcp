@@ -676,12 +676,6 @@ fn ratio_of_uniforms(
     // A well-formed rectangle is expected to accept long before this point. If a
     // pathological or improper posterior defeats it, expose the failure as NaN
     // rows rather than fabricating draws at the mode.
-    if out.len() < nsamples {
-        eprintln!(
-            "rou failure acc={} trials={trials} mode={mode:?} lower={lower:?} upper={upper:?}",
-            out.len()
-        );
-    }
     while out.len() < nsamples {
         out.push(vec![f64::NAN; d]);
     }
