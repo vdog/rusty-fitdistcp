@@ -2463,6 +2463,7 @@ fn cdf_norm_p1<'py>(
 /// Normal-with-predictor CP random deviates (mirrors R `rnorm_p1_cp`).
 #[pyfunction]
 #[pyo3(signature = (n, x, t=None, t0=None, n0=None, means=None, ru=false, mlcp=true))]
+#[allow(clippy::too_many_arguments)]
 fn rvs_norm_p1<'py>(
     py: Python<'py>,
     n: usize,
