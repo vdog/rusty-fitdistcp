@@ -16,17 +16,17 @@ single Rust core so both bindings return identical numerics.
 See [`plans/fitdistcp-rust-port-design.md`](plans/fitdistcp-rust-port-design.md)
 for the full design and phased plan.
 
-## Status: Phases 1 and 2 complete
+## Status: Phases 1 and 2 complete; R-package parity in progress
 
 Phase 1 (the standard DMGS asymptotic-expansion integration path) is
 **implemented, tested, benchmarked, and packaged**. All quality gates are green:
 
 - **Core numerics** — special functions, MLE fitting, analytic-first
-  derivatives, DMGS expansion, and 10 models are implemented in
+  derivatives, DMGS expansion, and 11 models are implemented in
   `fitdistcp-core`.
-- **Bindings** — R (53 exported functions) and Python (submodule API, a drop-in
+- **Bindings** — R (58 exported functions) and Python (submodule API, a drop-in
   replacement for the reference `fitdistcp` v0.0.4 Python package) are complete,
-  with predictor handling for `norm_p1` / `genextreme_p1`.
+  with predictor handling for `norm_p1`, `genextreme_p1`, and `genextreme_p12`.
 - **Tests** — 144 core unit tests + 17 golden/integration tests + 141 R testthat
   assertions + 109 Python pytest tests (1 skipped), all passing.
 - **Quality gates** — `cargo clippy --workspace --all-targets -- -D warnings`
@@ -36,6 +36,16 @@ Phase 1 (the standard DMGS asymptotic-expansion integration path) is
   wheel. Release artifacts are distributed via GitHub releases only.
 
 **Phase 2 (posterior sampling) is implemented** — deterministic, seeded ratio-of-uniforms sampling populates the `ru_*` predictive fields and the R `t***_cp` posterior-sample matrices while preserving byte-identical output when `ru` / `rust` is false.
+
+**The 11 implemented families are complete, but the rest of the reference R
+package is not yet ported.** WAIC and the leave-one-out log scores exist in the
+core ([`waic.rs`](crates/fitdistcp-core/src/waic.rs:1),
+[`logscores.rs`](crates/fitdistcp-core/src/logscores.rs:1)) but the bindings
+still return the reference placeholder strings; 26 model families, the optional
+outputs (bootstrap, PWM, custom prior, extramodels), model selection,
+`reltest2`, plotting, and the example data are still outstanding. See the
+[Roadmap](#roadmap) and
+[`plans/remaining-r-port-roadmap.md`](plans/remaining-r-port-roadmap.md).
 
 ## Repository layout
 
@@ -51,15 +61,19 @@ fitdistcp/
 │   │   ├── src/
 │   │   │   ├── special/             # ln_gamma, gamma, digamma, trigamma, tetragamma,
 │   │   │   │                        #   ln_beta, erf, erfc, Student-t helpers
-│   │   │   ├── models/              # 10 Phase-1 models + Derivatives trait + numerical fallback
+│   │   │   ├── models/              # 11 models + Derivatives trait + numerical fallback
 │   │   │   ├── mle/                 # BFGS primary + Newton fallback, SEs, AIC, small-n flag
 │   │   │   ├── dmgs/                # DMGS expansion + Haar-prior terms + bias correction
+│   │   │   │                        #   + posterior sampling (sampling.rs)
+│   │   │   ├── waic.rs              # WAIC (make_waic); not yet wired to the bindings
+│   │   │   ├── logscores.rs         # leave-one-out log scores; not yet wired
+│   │   │   ├── reltest.rs           # reliability test (8 of the reference's 37 models)
 │   │   │   └── api.rs               # shared binding-agnostic structs + entry points
 │   │   ├── benches/                 # Criterion benchmarks + baselines + HOT_LOOPS.md
 │   │   └── tests/                   # golden/integration harnesses
 │   ├── fitdistcp-r/                 # extendr binding (R package)
 │   │   ├── R/extendr-wrappers.R     # auto-generated wrappers
-│   │   ├── man/                     # 53 generated .Rd pages
+│   │   ├── man/                     # 58 generated .Rd pages
 │   │   ├── NAMESPACE, DESCRIPTION   # R package metadata
 │   │   └── configure, configure.win # vendored-crate build hooks
 │   └── fitdistcp-py/                # PyO3 binding (maturin)
@@ -70,50 +84,53 @@ fitdistcp/
 ├── tests/golden/                    # committed golden fixtures + tolerance policy
 │   ├── mle_golden.json
 │   ├── cp_golden.json
+│   ├── analytic_cp_golden.json
 │   ├── gev_negshape_golden.json
 │   ├── gev_smalln_golden.json
 │   ├── gev_tail_golden.json
 │   ├── gev_degenerate_golden.json
+│   ├── gev_huge_finite_golden.json
+│   ├── gev_monotone_golden.json
+│   ├── gev_near_minus_one_golden.json
+│   ├── gev_p12_golden.json
 │   ├── gpd_dollar_golden.json
+│   ├── gpd_smalln_golden.json
 │   ├── gpd_smalln_negshape_golden.json
+│   ├── ru_golden.json
+│   ├── short_record_golden.json
 │   ├── w11_cp_golden.json
 │   ├── TOLERANCE.md
 │   └── README.md
 ├── tools/                           # fixture generators + vendoring helpers
-│   ├── generate_golden.R
-│   ├── generate_cp_golden.R
-│   ├── generate_gev_negshape_golden.R
-│   ├── generate_gev_smalln_golden.R
-│   ├── generate_gev_tail_golden.R
-│   ├── generate_gev_degenerate_golden.R
-│   ├── generate_gpd_dollar_golden.R
-│   ├── generate_gpd_smalln_negshape_golden.R
-│   ├── generate_w11_cp_golden.R
-│   ├── generate_ru_golden.R
-│   ├── generate_gev_p12_golden.R
+│   ├── generate_*.R                 # one generator per fixture (see below)
+│   ├── diag_*.R                     # diagnostic scripts
+│   ├── bench/                       # cross-language benchmark harnesses
+│   ├── fitdistcp-ref/               # vendored reference R package (read-only)
+│   ├── fitdistcp-py-ref/            # vendored reference Python package (read-only)
 │   └── vendor-r-crate.sh
 └── .github/workflows/               # ci.yml + release.yml
 ```
 
 ## Implemented API surface
 
-### Models (10, Phase 1)
+### Models (11)
 
-`norm`, `norm_p1`, `genextreme` (GEV), `genextreme_p1`, `genpareto` (GPD),
-`gumbel`, `lnorm`, `weibull`, `gamma`, `expon`.
+`norm`, `norm_p1`, `genextreme` (GEV), `genextreme_p1`, `genextreme_p12`,
+`genpareto` (GPD), `gumbel`, `lnorm`, `weibull`, `gamma`, `expon`.
 
-`norm_p1` and `genextreme_p1` are the predictor variants (handling `t`, `t0`,
-`n0`).
+`norm_p1`, `genextreme_p1`, and `genextreme_p12` are the predictor variants
+(handling `t`, `t0`, `n0`, and for `_p12` the `t1`/`t2` pair).
 
-### R binding (`crates/fitdistcp-r`) — 53 exported functions
+### R binding (`crates/fitdistcp-r`) — 58 exported functions
 
-For each of the 10 models, the `d/p/q/r` family plus the `t***_cp` calibrated
+For each of the 11 models, the `d/p/q/r` family plus the `t***_cp` calibrated
 prior entry point:
 
 - `dnorm_cp`, `pnorm_cp`, `qnorm_cp`, `rnorm_cp`, `tnorm_cp`
 - `dnorm_p1_cp`, `pnorm_p1_cp`, `qnorm_p1_cp`, `rnorm_p1_cp`, `tnorm_p1_cp`
 - `dgev_cp`, `pgev_cp`, `qgev_cp`, `rgev_cp`, `tgev_cp`
 - `dgev_p1_cp`, `pgev_p1_cp`, `qgev_p1_cp`, `rgev_p1_cp`, `tgev_p1_cp`
+- `dgev_p12_cp`, `pgev_p12_cp`, `qgev_p12_cp`, `rgev_p12_cp`, `tgev_p12_cp`
 - `dgpd_k1_cp`, `pgpd_k1_cp`, `qgpd_k1_cp`, `rgpd_k1_cp`, `tgpd_k1_cp`
 - `dgumbel_cp`, `pgumbel_cp`, `qgumbel_cp`, `rgumbel_cp`, `tgumbel_cp`
 - `dlnorm_cp`, `plnorm_cp`, `qlnorm_cp`, `rlnorm_cp`, `tlnorm_cp`
@@ -122,7 +139,7 @@ prior entry point:
 - `dexp_cp`, `pexp_cp`, `qexp_cp`, `rexp_cp`, `texp_cp`
 
 Plus the shared helpers `core_version`, `add_vectors`, `sum_values`,
-`fitdistcp_params`. The package uses the `rextendr` layout; `NAMESPACE` and 53
+`fitdistcp_params`. The package uses the `rextendr` layout; `NAMESPACE` and 58
 man pages are generated, and `DESCRIPTION` is finalized for CRAN.
 
 ### Python binding (`crates/fitdistcp-py`) — drop-in submodule API
@@ -142,10 +159,10 @@ rusty_fitdistcp.genpareto.pdf(x, y)
 rusty_fitdistcp.reltest(x)
 ```
 
-Each submodule (`norm`, `genextreme`, `genpareto`, `expon`, `gamma`, `gumbel`,
-`lnorm`, `weibull`, `genextreme_p1`, `reltest`) exposes `ppf` / `pdf` / `cdf` /
-`rvs` (and `reltest` where applicable) with the reference signatures, defaults,
-and return-dict keys.
+Each submodule (`norm`, `genextreme`, `genextreme_p1`, `genextreme_p12`,
+`genpareto`, `expon`, `gamma`, `gumbel`, `lnorm`, `weibull`, `reltest`) exposes
+`ppf` / `pdf` / `cdf` / `rvs` (and `reltest` where applicable) with the
+reference signatures, defaults, and return-dict keys.
 
 The previous **flat API** (`rusty_fitdistcp.ppf_norm`, `rusty_fitdistcp.pdf_gev`, ...) is
 retained as **deprecated aliases**: accessing a flat name emits a
@@ -159,7 +176,8 @@ Built with PyO3 + maturin; `cibuildwheel` configuration lives in
 
 Binding-agnostic structs and entry points used by both bindings:
 `FitResult`, `MleFit`, `PredictionRequest`, `Convergence`, plus `predict`,
-`predict_gev`, `predict_norm_p1`, and `predict_gev_p1`.
+`predict_analytic`, `predict_gev`, `predict_gpd`, `predict_gamma`,
+`predict_norm_p1`, `predict_gev_p1`, and `predict_gev_p12`.
 
 ## Prerequisites
 
@@ -309,14 +327,20 @@ docker compose run --rm dev bash -lc \
 # 3. Regenerate each fixture (order is independent).
 docker compose run --rm dev Rscript tools/generate_golden.R
 docker compose run --rm dev Rscript tools/generate_cp_golden.R
+docker compose run --rm dev Rscript tools/generate_analytic_cp_golden.R
 docker compose run --rm dev Rscript tools/generate_gev_negshape_golden.R
 docker compose run --rm dev Rscript tools/generate_w11_cp_golden.R
 docker compose run --rm dev Rscript tools/generate_gpd_dollar_golden.R
 docker compose run --rm dev Rscript tools/generate_gev_smalln_golden.R
 docker compose run --rm dev Rscript tools/generate_gev_tail_golden.R
 docker compose run --rm dev Rscript tools/generate_gev_degenerate_golden.R
+docker compose run --rm dev Rscript tools/generate_gev_huge_finite_golden.R
+docker compose run --rm dev Rscript tools/generate_gev_monotone_golden.R
+docker compose run --rm dev Rscript tools/generate_gev_near_minus_one_golden.R
+docker compose run --rm dev Rscript tools/generate_gpd_smalln_golden.R
 docker compose run --rm dev Rscript tools/generate_gpd_smalln_negshape_golden.R
 docker compose run --rm dev Rscript tools/generate_ru_golden.R
+docker compose run --rm dev Rscript tools/generate_short_record_golden.R
 docker compose run --rm dev Rscript tools/generate_gev_p12_golden.R
 
 # 4. Confirm the suite still passes at the documented tolerances.
@@ -369,8 +393,10 @@ These are deliberate, documented differences from the reference package, not
 bugs:
 
 - **Gamma DMGS is parameterization-dependent.** The reference uses
-  `(shape, scale)`; the Rust port uses `(shape, rate)`. Results agree after the
-  parameterization is accounted for.
+  `(shape, scale)`; the Rust port fits in `(shape, rate)` and converts to
+  `(shape, scale)` at the boundary before running the DMGS expansion, because
+  the first-order truncation is not invariant under nonlinear
+  reparameterization. Results agree after the parameterization is accounted for.
 - **GEV third derivatives remain numerical.** The reference's `gev_logfddd` is a
   ~180-line machine-generated expression, impractical to transcribe; the port
   uses the numerical fallback behind the `Derivatives` trait.
@@ -400,16 +426,32 @@ bugs:
 - **Monotonicity guard (Rust-only).** CP quantiles from `predict_gev` /
   `predict_gpd` are forced non-decreasing; the `cp_monotone_clamped` flag reports
   whether the guard fired (see `TOLERANCE.md` §7).
+- **WAIC and log scores are not yet wired (Phase R1).** The core computes both
+  ([`waic.rs`](crates/fitdistcp-core/src/waic.rs:1),
+  [`logscores.rs`](crates/fitdistcp-core/src/logscores.rs:1)) but the bindings
+  still return the reference placeholder strings. This is a scope boundary, not
+  a numerics difference.
+- **`reltest` covers 8 of the reference's 37 models (Phase R5).** The remaining
+  models need the families from Phase R2 first.
 
 The Python binding is a **drop-in replacement** for the reference `fitdistcp`
 v0.0.4 Python package (submodule API), with the flat API retained as deprecated
-aliases.
+aliases. It is a **second-class binding**: it gets the per-family
+`pdf`/`cdf`/`ppf`/`rvs` surface and the diagnostics, but not the R-only
+orchestration layers (`ms_*`, `reltest`/`reltest2`, plotting). See the
+[Roadmap](#roadmap).
 
 ### Phase 2 posterior sampling
 
 Phase 2 implements ratio-of-uniforms posterior sampling directly in the Rust core. No R `rust` package interop is used at runtime: the algorithm was ported from the reference behavior and uses a seeded, dependency-free PRNG. `ru` / `rust = TRUE` populates `ru_quantiles`, `ru_pdf`, `ru_cdf`, `ru_deviates`, and (where exposed by the binding) `theta_samples`; `FALSE` retains the existing placeholder behavior byte-identically.
 
 ## Roadmap
+
+The full plan for the remaining work lives in
+[`plans/remaining-r-port-roadmap.md`](plans/remaining-r-port-roadmap.md). It is
+the single source of truth for scope, ordering, and acceptance criteria.
+
+### Completed
 
 - **Phase 0** — Docker dev environment + scaffolding ✅
 - **Phase 1a** — core numerics foundation (special functions, MLE, derivatives) ✅
@@ -419,3 +461,68 @@ Phase 2 implements ratio-of-uniforms posterior sampling directly in the Rust cor
 - **Phase 1e** — performance (benchmarks, hot-loop optimizations) ✅
 - **Phase 1f** — validation, golden fixtures, CI, packaging ✅
 - **Phase 2** — posterior sampling / real `ru` ✅
+
+### Remaining — porting the rest of the R package
+
+The 11 implemented families are complete, posterior sampling included. The rest
+of the reference R package is not yet ported. The phases below are ordered so
+that each one unblocks the next; the dependency graph is in the plan document.
+
+**R is the primary binding; Python is a second-class binding.** The reference
+package is R, so R is the parity target. Python gets the per-family
+`pdf`/`cdf`/`ppf`/`rvs` surface and the diagnostics, but not the R-only
+orchestration layers — model selection (`ms_*`), reliability testing
+(`reltest`/`reltest2`), and the plotting routines.
+
+- **Phase R1 — diagnostics on the existing 11.** `make_waic` and the
+  leave-one-out log scores already exist in the core
+  ([`waic.rs`](crates/fitdistcp-core/src/waic.rs:1),
+  [`logscores.rs`](crates/fitdistcp-core/src/logscores.rs:1)) but the bindings
+  still return the reference placeholder strings. Add a core
+  `FitResult::with_diagnostics` entry point and thread the `waicscores` /
+  `logscores` arguments through both bindings so `waic1`, `waic2`,
+  `ml_oos_logscore`, and `cp_oos_logscore` carry real values. This is the
+  smallest change with the largest payoff and it unblocks model selection.
+- **Phase R2 — the 26 missing families, in groups.** Each family needs a
+  `Derivatives` impl, a `DmgsModel` impl, a `PosteriorDensity` impl, binding
+  wrappers, and golden fixtures. Groups, in increasing risk:
+  - **R2A** location/scale DMGS: `cauchy`, `logis`, `frechet_k1`, `halfnorm`,
+    `unif`, `pareto_k2`
+  - **R2B** three-parameter shape families: `gnorm_k3`, `lst_k3`, `gev_k3`
+  - **R2C** predictor families: `exp_p1`, `pareto_p1k2`, `lnorm_p1`, `logis_p1`,
+    `cauchy_p1`, `gumbel_p1`, `frechet_p2k1`, `weibull_p2`, `gev_p1k3`,
+    `norm_p12`, `lst_p1k3`
+  - **R2D** positive-support families: `invgamma`, `invgauss`
+  - **R2E** GEV predictor extensions: `gev_p1n`, `gev_p123`
+  - **R2F** alternate versions (lowest priority): `norm_dmgs`, `lnorm_dmgs`
+- **Phase R3 — optional outputs.** Bootstrap (`boot`/`nboot`), PWM (`pwm`),
+  and the custom-prior / `extramodels` comparison (`customprior`,
+  `lp_*`/`lp2_*`/`dpi_*`), all currently placeholders. **Runs in parallel with
+  R2**: bootstrap and PWM are generic over the existing traits and work on the
+  11 families we already have.
+- **Phase R4 — model selection (R only).** `ms_flat_1tail`, `ms_flat_2tail`,
+  `ms_predictors_1tail`, `ms_predictors_2tail`. These are R-level orchestration
+  over the `q***_cp` routines and depend on R1 and on the families in each list.
+- **Phase R5 — reliability testing (R only).** Extend `reltest` from the
+  simplified 8-model version to the full reference list, add `reltest2`, and
+  port the `testppm_plot` / `reltest2` plots. **Waits for all of R2**, because
+  the full `reltest` covers all 37 models.
+- **Phase R6 — extras (R only).** Plotting, the manual helpers (`man`, `manf`,
+  `manr`), the example data (`data/*.rda`), and the experimental `ppm` stubs.
+
+### Coverage
+
+| Area | Reference | Ported | Phase | Binding |
+|---|---|---|---|---|
+| Model families | 26 + 11 | 11 | R2 | R + Python |
+| WAIC / log scores | all families | none wired | R1 | R + Python |
+| Bootstrap | all families | placeholder | R3 | R + Python |
+| PWM | GEV | placeholder | R3 | R + Python |
+| Custom prior / extramodels | GEV, GPD | placeholder | R3 | R + Python |
+| Model selection | 4 functions | none | R4 | R only |
+| `reltest` | 37 models | 8 models | R5 | R only |
+| `reltest2` | 3 models | none | R5 | R only |
+| Plots | 3 routines | none | R5 / R6 | R only |
+| Manual helpers | 3 blocks | none | R6 | R only |
+| Example data | 60+ datasets | none | R6 | R only |
+| `ppm` | stubs | none | R6 | R only |

@@ -1,0 +1,373 @@
+# Remaining R Port — Roadmap
+
+Status: **plan for review**. This document is the single source of truth for the
+work that remains to reach feature parity with the reference R package
+(`fitdistcp` v0.2.3, vendored read-only at `tools/fitdistcp-ref/`).
+
+## 0. Binding scope
+
+**R is the primary binding; Python is a second-class binding.** The reference
+package is R, so R is the parity target: every function in the reference gets an
+R counterpart. Python gets the per-family `pdf`/`cdf`/`ppf`/`rvs` surface and the
+diagnostics, but **not** the R-only orchestration layers — model selection
+(`ms_*`), reliability testing (`reltest`/`reltest2`), and the plotting routines.
+Those are implemented in `crates/fitdistcp-r/R/` and have no Python equivalent.
+This is a deliberate scope decision, not an oversight; if Python parity for
+`ms_*` is ever wanted, it is a new phase, not a gap in this plan.
+
+## 1. Where we are
+
+The 11 implemented families are complete, including posterior sampling:
+
+| Family | Core model | Path | R binding |
+|---|---|---|---|
+| `norm` | `models/norm.rs` | analytic CP | `q/d/p/r/t` |
+| `norm_p1` | `models/norm_p1.rs` | analytic CP | `q/d/p/r/t` |
+| `genextreme` (GEV) | `models/genextreme.rs` | DMGS | `q/d/p/r/t` |
+| `genextreme_p1` | `models/genextreme_p1.rs` | DMGS | `q/d/p/r/t` |
+| `genextreme_p12` | `models/genextreme_p12.rs` | DMGS | `q/d/p/r/t` |
+| `genpareto` (GPD) | `models/genpareto.rs` | DMGS | `q/d/p/r/t` |
+| `gumbel` | `models/gumbel.rs` | DMGS | `q/d/p/r/t` |
+| `lnorm` | `models/lnorm.rs` | analytic CP | `q/d/p/r/t` |
+| `weibull` | `models/weibull.rs` | DMGS | `q/d/p/r/t` |
+| `gamma` | `models/gamma.rs` | DMGS (shape, scale) | `q/d/p/r/t` |
+| `expon` | `models/expon.rs` | analytic CP | `q/d/p/r/t` |
+
+What is **not** ported:
+
+1. **Diagnostics on the existing 11.** `make_waic` and the leave-one-out log
+   scores exist in the core (`waic.rs`, `logscores.rs`) but the bindings still
+   return the reference placeholder strings (`"waicscores not selected"`,
+   `"logscores not selected"`). `FitResult::waic1`/`waic2`/`ml_oos_logscore`/
+   `cp_oos_logscore` are always `None`.
+2. **26 model families** (listed in §4).
+3. **Optional outputs**: `boot`/`nboot`, `pwm`, `customprior`/`extramodels`.
+4. **Model selection**: `ms_flat_1tail`, `ms_flat_2tail`, `ms_predictors_1tail`,
+   `ms_predictors_2tail`.
+5. **Reliability testing**: `reltest` is a simplified 8-model version;
+   `reltest2` and both plot routines are missing.
+6. **Extras**: plotting, manual helpers (`man`, `manf`, `manr`), example data
+   (`data/*.rda`), and the experimental `ppm` code.
+
+## 2. Guiding rules
+
+These apply to every phase below and are not repeated per phase.
+
+- **One rule, one place.** Each behavioural rule is stated once in this plan and
+  referenced elsewhere. When a rule is dropped, delete it from the criteria, the
+  sketch, and the test in the same edit.
+- **Golden fixtures are the acceptance test.** Every new family gets a
+  `tools/generate_<family>_golden.R` generator that `source()`s the reference
+  package and writes `tests/golden/<family>_golden.json`, plus a Rust harness in
+  `crates/fitdistcp-core/tests/`. Tolerances go in `tests/golden/TOLERANCE.md`.
+- **Placeholders stay byte-identical until a phase lands.** A binding that has
+  not been wired must keep returning the reference placeholder string, so the
+  drop-in tests keep passing.
+- **All tooling runs in the `dev` container** (`docker compose run --rm dev ...`).
+- **Keep the AGENTS.md code map current.** Any change that moves a line in a
+  file listed in the map updates the map in the same commit.
+
+## 3. Phase R1 — Wire WAIC and log scores through the bindings (existing 11)
+
+This is the first phase because it is the smallest change with the largest
+visible payoff: it turns four placeholder fields into real numbers for all 11
+families and unblocks model selection (§6).
+
+### 3.1 Core
+
+Add a diagnostics entry point that computes WAIC and log scores for a fitted
+model, so the bindings do not have to re-derive `lddi`/`lddd`/`lambdad`:
+
+```rust
+// crates/fitdistcp-core/src/api.rs
+pub struct DiagnosticsRequest {
+    pub waic: bool,
+    pub logscores: bool,
+}
+
+impl FitResult {
+    /// Populate `waic1`, `waic2`, `ml_oos_logscore`, `cp_oos_logscore`.
+    pub fn with_diagnostics<M>(mut self, model: &M, req: &PredictionRequest,
+                               cfg: &DiagnosticsRequest) -> Self
+    where M: DmgsModel + PosteriorDensity + Copy + Sync;
+}
+```
+
+Rules:
+
+- `waic1`/`waic2` come from `make_waic(model, params, y, lddi, lddd, lambdad)`
+  with `lddi = normalized_ldd(params, y)⁻¹`, `lddd = normalized_lddd(params, y)`,
+  `lambdad = log_prior_slope(params)` — the same three quantities
+  `DmgsIntegrator::cp_pdf` already builds.
+- `ml_oos_logscore`/`cp_oos_logscore` come from `logscores(model, y, init)`.
+  The **normal** uses `norm_logscores(y)` (analytic Student-t CP), matching the
+  reference `norm_logscores`.
+- The **GPD has no log score** in the reference (`qgpd_k1_cp` never calls a
+  `gpd_k1_logscores`); `cp_oos_logscore` stays `NaN` for the GPD and the
+  `ms_flat_1tail` weight vector treats it as `NA`.
+- When `cfg.waic == false` the fields stay `None` and the binding emits the
+  reference placeholder string, so `waicscores = FALSE` output is unchanged.
+
+### 3.2 Bindings
+
+- **R** (`crates/fitdistcp-r/src/rust/src/lib.rs`): add `waicscores` and
+  `logscores` logical arguments to every `q***_cp` wrapper (the reference
+  signature already has them; the current wrappers drop them). Replace the
+  `WAICSCORES_NOT_SELECTED` / `LOGSCORES_NOT_SELECTED` values in
+  [`q_cp_list`](crates/fitdistcp-r/src/rust/src/lib.rs:493) and
+  [`q_cp_list_norm_p1`](crates/fitdistcp-r/src/rust/src/lib.rs:354) with the
+  computed values, falling back to the placeholder when not requested.
+- **Python** (`crates/fitdistcp-py/src/lib.rs`): the `waicscores`/`logscores`
+  arguments are already accepted and currently discarded (`let _ = (...)`).
+  Thread them into `DiagnosticsRequest` and let
+  [`put_waic`](crates/fitdistcp-py/src/lib.rs:540) /
+  [`put_logscores`](crates/fitdistcp-py/src/lib.rs:553) emit real values.
+
+### 3.3 Tests
+
+- Golden: `tools/generate_diagnostics_golden.R` runs `q***_cp(..., waicscores=TRUE,
+  logscores=TRUE)` for all 11 families on fixed data and records `waic1`,
+  `waic2`, `ml_oos_logscore`, `cp_oos_logscore`.
+- Rust: `crates/fitdistcp-core/tests/diagnostics_golden.rs`.
+- R testthat: assert the fields are numeric (not the placeholder string) when
+  requested, and the placeholder string when not.
+- Python pytest: same, via `test_dropin_compat.py`.
+
+### 3.4 Acceptance
+
+- All 11 families return finite `waic1`/`waic2` and log scores within the
+  documented tolerance.
+- `waicscores = FALSE` / `logscores = FALSE` output is byte-identical to today.
+
+## 4. Phase R2 — The 26 missing families, in groups
+
+Each family needs, in the core:
+
+1. `models/<family>.rs` — `Derivatives` (`loglik`, `n_params`, `setics`,
+   `valid_params`, `needs_multistart`) and, where the reference has them,
+   analytic `score`/`hessian`/`third_derivatives`/`mixed_derivatives`.
+2. `dmgs/models.rs` — `DmgsModel` (`pdf`, `cdf`, `quantile`, `log_prior_slope`,
+   `mean_derivs`, and analytic `density_*_derivs`/`cdf_*_derivs` where the
+   reference has `*_f1fa`/`*_f2fa`/`*_mu1fa`/`*_mu2fa`).
+3. `dmgs/sampling.rs` — `PosteriorDensity` (`posterior_log_prior`,
+   `positive_parameter_indexes`, `posterior_is_proper`).
+4. An `api.rs` entry point if the family needs a non-generic path (a
+   `revert2ml` guard, a quantile-derived density, or a non-standard
+   parameterization like the gamma's `(shape, scale)`).
+5. Binding wrappers `q/d/p/r/t` in both bindings, plus the Python submodule.
+6. A golden generator and harness.
+
+### Group A — location/scale DMGS (lowest risk)
+
+`cauchy`, `logis`, `frechet_k1`, `halfnorm`, `unif`, `pareto_k2`.
+
+These are the closest analogues of `gumbel`/`weibull`: a location and/or scale
+with a right-Haar prior on the scale, and a `*_mu1f`/`*_mu2f` pair in the
+reference. They are **not** all two-parameter: `cauchy`, `logis` and
+`frechet_k1` have two free parameters, while `halfnorm` has one (scale only,
+location fixed at 0), `pareto_k2` has one free parameter plus a known scale
+(`kscale`), and `unif` has two bounded parameters with no scale prior at all.
+Each of the one-parameter and bounded cases needs its own `log_prior_slope`
+(the reference uses `lambdad_rhp` with zero components) and its own
+`n_params`/`setics` handling.
+
+### Group B — three-parameter shape families
+
+`gnorm_k3`, `lst_k3`, `gev_k3`.
+
+`gev_k3` is the GEV with a **fixed** shape (`kshape`), so it reuses the GEV
+machinery with a 2-parameter fit; `lst_k3` and `gnorm_k3` add a known `kdf` /
+`kbeta`. All three need the `k*` known-parameter plumbing in the binding
+signature.
+
+### Group C — predictor families
+
+`exp_p1`, `pareto_p1k2`, `lnorm_p1`, `logis_p1`, `cauchy_p1`, `gumbel_p1`,
+`frechet_p2k1`, `weibull_p2`, `gev_p1k3`, `norm_p12`, `lst_p1k3`.
+
+`pareto_p1k2` is required by `ms_predictors_1tail` (§6) and is the Pareto
+counterpart of `exp_p1`: a predictor on the scale with a known shape.
+
+These follow the `genextreme_p1` / `genextreme_p12` pattern: centered predictor,
+`maket0` resolution, `predictedparameter`/`adjustedx` in the return list.
+`norm_p12` and `lst_p1k3` have **two** predictors (location and log scale) and
+must follow the AGENTS.md trap: check each predictor separately, never the joint
+design test `s11*s22 - s12^2 > 0`.
+
+### Group D — positive-support families
+
+`invgamma`, `invgauss`.
+
+Both are two-parameter with a positive support and a non-trivial mean; the
+reference uses numerical derivatives for parts of `invgauss`, so the numerical
+fallback is acceptable where the reference itself is numerical.
+
+### Group E — GEV predictor extensions
+
+`gev_p1n`, `gev_p123`.
+
+`gev_p1n` is the GEV with a predictor on the **shape**; `gev_p123` has three
+predictors (location, log scale, shape) and six parameters. These are the
+highest-risk families and come last in R2.
+
+### Group F — alternate versions (lowest priority)
+
+`norm_dmgs`, `lnorm_dmgs`.
+
+These are DMGS versions of models we already have analytically. They matter
+least; implement only if a downstream consumer needs them.
+
+### R2 acceptance
+
+- Each group lands as its own PR with its own golden fixtures.
+- `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check`
+  stay clean.
+- The R and Python drop-in tests keep passing.
+
+## 5. Phase R3 — Optional outputs
+
+R3 is **not** gated on R2. Bootstrap and PWM are generic over any model that
+implements the existing traits, so they can be built and tested against the 11
+families we already have, in parallel with R2. Only R3.3 (custom prior and
+extramodels) needs the GEV/GPD families, which already exist.
+
+### 5.1 Bootstrap (`boot`, `nboot`) — parallel with R2
+
+The reference `*_boot` helpers resample `x` with replacement, refit, and return
+`sim_vals`. Add a core `bootstrap(model, y, nboot, seed) -> Vec<Vec<f64>>` using
+the existing seeded PRNG, then wire `bs_pdf`/`bs_cdf`/`bs_quantiles` in the
+bindings. Deterministic via an explicit seed, like `reltest_seeded`. Works on
+all 11 existing families immediately; new R2 families inherit it for free
+because it is generic over `Derivatives`.
+
+### 5.2 PWM (`pwm`) — parallel with R2
+
+The reference uses `fExtremes::gevFit(type="pwm")` for the GEV. Port the
+probability-weighted-moment estimator directly (it is a closed-form
+order-statistic computation) rather than depending on `fExtremes`. Wire
+`pw_params`/`pw_quantiles`. The GEV already exists, so this needs nothing from
+R2.
+
+### 5.3 Custom prior and extramodels — needs only the existing GEV/GPD
+
+`customprior` adds a user-supplied shape slope to `lambdad`; `extramodels`
+returns the Laplace (`lp_*`), Laplace-with-1/σ (`lp2_*`), and user-gradient
+(`dpi_*`) variants. Both are `dmgs` calls with a different `pidopi`/`lddd`, so
+they are cheap. Wire `custom_quantiles`, `custom_mean`, `lp_quantiles`,
+`lp2_quantiles`, `dpi_quantiles`. The reference only exposes these on the GEV
+and GPD, both of which are already ported.
+
+## 6. Phase R4 — Model selection (R only)
+
+`ms_flat_1tail`, `ms_flat_2tail`, `ms_predictors_1tail`, `ms_predictors_2tail`
+are R-level functions that call the `q***_cp` routines with
+`waicscores=TRUE, logscores=TRUE, means=TRUE`, build AIC/WAIC/log-score weights,
+and plot QQ panels. They depend on R1 (WAIC/log scores) and on the families in
+each list. **They are R-only** (see §0): there is no Python `ms_*` surface.
+
+| Function | Families |
+|---|---|
+| `ms_flat_1tail` | `exp`, `pareto_k2`, `halfnorm`, `lnorm`, `frechet_k1`, `weibull`, `gamma`, `invgamma`, `invgauss`, `gpd_k1` |
+| `ms_flat_2tail` | `norm`, `gnorm_k3`, `gumbel`, `logis`, `lst_k3`, `cauchy`, `gev` |
+| `ms_predictors_1tail` | `exp_p1`, `pareto_p1k2`, `lnorm_p1`, `frechet_p2k1`, `weibull_p2` |
+| `ms_predictors_2tail` | `norm_p1`, `gumbel_p1`, `logis_p1`, `lst_p1k3`, `cauchy_p1`, `gev_p1` |
+
+Implement these as R functions in `crates/fitdistcp-r/R/` (not in the Rust
+core): they are orchestration plus plotting, and keeping them in R preserves the
+reference's return data frames. The weight computation
+(`exp(0.5*(max(score)+score))` normalised to 100) is a small helper.
+
+## 7. Phase R5 — Reliability testing (R only)
+
+R5 is gated on **all of R2**, because the full `reltest` covers all 37 models in
+the reference list. It also needs R1 (the log scores feed the reliability
+comparison) and R3.3 (the `extramodels` variants that `reltest2` compares
+against). It is R-only (see §0).
+
+### 7.1 Full `reltest`
+
+Extend `RelModel` from 8 to the full reference list (the 37 names in
+`002a_reltest.R`), add `nrepeats`, `dmgs`, `aderivs`, `unbiasedv`, `pwm`,
+`minxi`, `maxxi`, and the `maxfreqexceeded` output for the EVT models. Every
+model in the list must exist in the core first, which is why this waits for R2.
+
+### 7.2 `reltest2`
+
+`reltest2` compares five prediction methods (`ml`, `flat`, `crhp_ml`, `jp`,
+`cp`) for `gev`, `gpd_k1`, `gev_p1`. It needs the `extramodels` variants from
+R3.3, so it comes after R3.
+
+### 7.3 Plots
+
+`testppm_plot` (9 panels) and the `reltest2` plot. These are R graphics code;
+port them as R functions in `crates/fitdistcp-r/R/` rather than reimplementing
+base graphics in Rust.
+
+## 8. Phase R6 — Extras (R only)
+
+- **Plotting**: the QQ panels used by model selection and reliability testing
+  (R-level, see R4/R5). No Python equivalent.
+- **Manual helpers**: `man`, `manf`, `manr` are roxygen parameter blocks. Port
+  them as a shared `@inheritParams` documentation file so the generated `.Rd`
+  pages match the reference.
+- **Example data**: copy the `data/*.rda` files from the reference into
+  `crates/fitdistcp-r/data/` and add `200_example_data.R`-style documentation.
+  These are needed by the reference examples and by `ms_*`.
+- **`ppm`**: the reference `300_ppm_temporary.R` is a set of empty stubs
+  (`qgamma_ppm`, `qgev_ppm`, ...). Port them as documented stubs that raise
+  "not implemented", matching the reference's behaviour, and mark the phase
+  experimental.
+
+## 9. Dependency graph
+
+R3 runs in parallel with R2: bootstrap and PWM are generic over the existing
+traits and need nothing from the new families. R5 waits for **all** of R2
+because the full `reltest` covers all 37 models.
+
+```mermaid
+graph LR
+    R1[R1 WAIC and log scores] --> R4[R4 Model selection]
+    R1 --> R5[R5 Reliability testing]
+    R2A[R2A location-scale] --> R2B[R2B shape families]
+    R2B --> R2C[R2C predictor families]
+    R2C --> R2E[R2E GEV predictor extensions]
+    R2A --> R2D[R2D positive support]
+    R2A --> R2F[R2F alternate versions]
+    R2B --> R2F
+    R2C --> R2F
+    R2D --> R2F
+    R2E --> R2F
+    R3[R3 Optional outputs] --> R5
+    R2A --> R5
+    R2B --> R5
+    R2C --> R5
+    R2D --> R5
+    R2E --> R5
+    R2F --> R5
+    R2C --> R4
+    R2D --> R4
+    R4 --> R6[R6 Extras]
+    R5 --> R6
+```
+
+R3 has no incoming edge from R2: it can start as soon as R1 lands (or even
+before, since bootstrap and PWM do not touch the diagnostics).
+
+## 10. Coverage checklist
+
+Update this table as each phase lands.
+
+| Area | Reference | Ported | Phase | Binding |
+|---|---|---|---|---|
+| Families | 26 + 11 | 11 | R2 | R + Python |
+| WAIC / log scores | all | none wired | R1 | R + Python |
+| Bootstrap | all | placeholder | R3 | R + Python |
+| PWM | GEV | placeholder | R3 | R + Python |
+| Custom prior / extramodels | GEV, GPD | placeholder | R3 | R + Python |
+| Model selection | 4 functions | none | R4 | R only |
+| `reltest` | 37 models | 8 models | R5 | R only |
+| `reltest2` | 3 models | none | R5 | R only |
+| Plots | 3 routines | none | R5 / R6 | R only |
+| Manual helpers | 3 blocks | none | R6 | R only |
+| Example data | 60+ datasets | none | R6 | R only |
+| `ppm` | stubs | none | R6 | R only |
