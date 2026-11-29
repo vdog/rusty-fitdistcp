@@ -1,6 +1,10 @@
 //! R2 model families. Derivative-heavy quantities intentionally use the core
 //! numerical fallbacks; these types supply the distribution primitives.
 
+// This file is shared R2 scaffolding: several primitive helpers and the small
+// model macro are intentionally present for families assigned to other branches.
+#![allow(dead_code, unused_macros)]
+
 use crate::models::{sample_mean, sample_std_ddof1, Derivatives};
 use statrs::distribution::{Continuous, ContinuousCDF};
 use statrs::function::gamma::{gamma, gamma_lr, gamma_ur};

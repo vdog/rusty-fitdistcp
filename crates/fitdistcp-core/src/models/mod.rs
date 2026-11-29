@@ -366,10 +366,13 @@ pub mod genextreme;
 pub mod genextreme_p1;
 pub mod genextreme_p12;
 pub mod genpareto;
+pub mod gev_p123;
+pub mod gev_p1n;
 pub mod gumbel;
 pub mod lnorm;
 pub mod norm;
 pub mod norm_p1;
+pub mod norm_p12;
 pub mod weibull;
 
 pub use expon::Exponential;
@@ -378,10 +381,13 @@ pub use genextreme::GenExtreme;
 pub use genextreme_p1::GenExtremeP1;
 pub use genextreme_p12::GenExtremeP12;
 pub use genpareto::GenPareto;
+pub use gev_p123::GenExtremeP123;
+pub use gev_p1n::GenExtremeP1N;
 pub use gumbel::Gumbel;
 pub use lnorm::LogNormal;
 pub use norm::Normal;
 pub use norm_p1::NormalP1;
+pub use norm_p12::NormalP12;
 pub use weibull::Weibull;
 
 pub use numerical::{
