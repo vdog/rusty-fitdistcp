@@ -358,3 +358,409 @@ texp_cp <- function(n, x) .Call(wrap__texp_cp, n, x)
 
 
 # nolint end
+
+# R2 generated wrappers
+
+#' R2 cauchy quantiles.
+#' @export
+qcauchy_cp <- function(x, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qcauchy_cp, x, p, waicscores, logscores, rust, nrust)
+#' R2 cauchy densities.
+#' @export
+dcauchy_cp <- function(x, y = x, rust = FALSE, nrust = 1000) .Call(wrap__dcauchy_cp, x, y, rust, nrust)
+#' R2 cauchy CDFs.
+#' @export
+pcauchy_cp <- function(x, y = x, rust = FALSE, nrust = 1000) .Call(wrap__pcauchy_cp, x, y, rust, nrust)
+#' R2 cauchy deviates.
+#' @export
+rcauchy_cp <- function(n, x, rust = FALSE) .Call(wrap__rcauchy_cp, n, x, rust)
+#' R2 cauchy posterior samples.
+#' @export
+tcauchy_cp <- function(n, x) .Call(wrap__tcauchy_cp, n, x)
+
+#' R2 logis quantiles.
+#' @export
+qlogis_cp <- function(x, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qlogis_cp, x, p, waicscores, logscores, rust, nrust)
+#' R2 logis densities.
+#' @export
+dlogis_cp <- function(x, y = x, rust = FALSE, nrust = 1000) .Call(wrap__dlogis_cp, x, y, rust, nrust)
+#' R2 logis CDFs.
+#' @export
+plogis_cp <- function(x, y = x, rust = FALSE, nrust = 1000) .Call(wrap__plogis_cp, x, y, rust, nrust)
+#' R2 logis deviates.
+#' @export
+rlogis_cp <- function(n, x, rust = FALSE) .Call(wrap__rlogis_cp, n, x, rust)
+#' R2 logis posterior samples.
+#' @export
+tlogis_cp <- function(n, x) .Call(wrap__tlogis_cp, n, x)
+
+#' R2 frechet_k1 quantiles.
+#' @export
+qfrechet_k1_cp <- function(x, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, kloc = 0) .Call(wrap__qfrechet_k1_cp, x, p, waicscores, logscores, rust, nrust, kloc)
+#' R2 frechet_k1 densities.
+#' @export
+dfrechet_k1_cp <- function(x, y = x, rust = FALSE, nrust = 1000, kloc = 0) .Call(wrap__dfrechet_k1_cp, x, y, rust, nrust, kloc)
+#' R2 frechet_k1 CDFs.
+#' @export
+pfrechet_k1_cp <- function(x, y = x, rust = FALSE, nrust = 1000, kloc = 0) .Call(wrap__pfrechet_k1_cp, x, y, rust, nrust, kloc)
+#' R2 frechet_k1 deviates.
+#' @export
+rfrechet_k1_cp <- function(n, x, rust = FALSE, kloc = 0) .Call(wrap__rfrechet_k1_cp, n, x, rust, kloc)
+#' R2 frechet_k1 posterior samples.
+#' @export
+tfrechet_k1_cp <- function(n, x, kloc = 0) .Call(wrap__tfrechet_k1_cp, n, x, kloc)
+
+#' R2 halfnorm quantiles.
+#' @export
+qhalfnorm_cp <- function(x, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qhalfnorm_cp, x, p, waicscores, logscores, rust, nrust)
+#' R2 halfnorm densities.
+#' @export
+dhalfnorm_cp <- function(x, y = x, rust = FALSE, nrust = 1000) .Call(wrap__dhalfnorm_cp, x, y, rust, nrust)
+#' R2 halfnorm CDFs.
+#' @export
+phalfnorm_cp <- function(x, y = x, rust = FALSE, nrust = 1000) .Call(wrap__phalfnorm_cp, x, y, rust, nrust)
+#' R2 halfnorm deviates.
+#' @export
+rhalfnorm_cp <- function(n, x, rust = FALSE) .Call(wrap__rhalfnorm_cp, n, x, rust)
+#' R2 halfnorm posterior samples.
+#' @export
+thalfnorm_cp <- function(n, x) .Call(wrap__thalfnorm_cp, n, x)
+
+#' R2 unif quantiles.
+#' @export
+qunif_cp <- function(x, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qunif_cp, x, p, waicscores, logscores, rust, nrust)
+#' R2 unif densities.
+#' @export
+dunif_cp <- function(x, y = x, rust = FALSE, nrust = 1000) .Call(wrap__dunif_cp, x, y, rust, nrust)
+#' R2 unif CDFs.
+#' @export
+punif_cp <- function(x, y = x, rust = FALSE, nrust = 1000) .Call(wrap__punif_cp, x, y, rust, nrust)
+#' R2 unif deviates.
+#' @export
+runif_cp <- function(n, x, rust = FALSE) .Call(wrap__runif_cp, n, x, rust)
+#' R2 unif posterior samples.
+#' @export
+tunif_cp <- function(n, x) .Call(wrap__tunif_cp, n, x)
+
+#' R2 pareto_k2 quantiles.
+#' @export
+qpareto_k2_cp <- function(x, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, kscale = 1) .Call(wrap__qpareto_k2_cp, x, p, waicscores, logscores, rust, nrust, kscale)
+#' R2 pareto_k2 densities.
+#' @export
+dpareto_k2_cp <- function(x, y = x, rust = FALSE, nrust = 1000, kscale = 1) .Call(wrap__dpareto_k2_cp, x, y, rust, nrust, kscale)
+#' R2 pareto_k2 CDFs.
+#' @export
+ppareto_k2_cp <- function(x, y = x, rust = FALSE, nrust = 1000, kscale = 1) .Call(wrap__ppareto_k2_cp, x, y, rust, nrust, kscale)
+#' R2 pareto_k2 deviates.
+#' @export
+rpareto_k2_cp <- function(n, x, rust = FALSE, kscale = 1) .Call(wrap__rpareto_k2_cp, n, x, rust, kscale)
+#' R2 pareto_k2 posterior samples.
+#' @export
+tpareto_k2_cp <- function(n, x, kscale = 1) .Call(wrap__tpareto_k2_cp, n, x, kscale)
+
+#' R2 gnorm_k3 quantiles.
+#' @export
+qgnorm_k3_cp <- function(x, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, kbeta = 4) .Call(wrap__qgnorm_k3_cp, x, p, waicscores, logscores, rust, nrust, kbeta)
+#' R2 gnorm_k3 densities.
+#' @export
+dgnorm_k3_cp <- function(x, y = x, rust = FALSE, nrust = 1000, kbeta = 4) .Call(wrap__dgnorm_k3_cp, x, y, rust, nrust, kbeta)
+#' R2 gnorm_k3 CDFs.
+#' @export
+pgnorm_k3_cp <- function(x, y = x, rust = FALSE, nrust = 1000, kbeta = 4) .Call(wrap__pgnorm_k3_cp, x, y, rust, nrust, kbeta)
+#' R2 gnorm_k3 deviates.
+#' @export
+rgnorm_k3_cp <- function(n, x, rust = FALSE, kbeta = 4) .Call(wrap__rgnorm_k3_cp, n, x, rust, kbeta)
+#' R2 gnorm_k3 posterior samples.
+#' @export
+tgnorm_k3_cp <- function(n, x, kbeta = 4) .Call(wrap__tgnorm_k3_cp, n, x, kbeta)
+
+#' R2 lst_k3 quantiles.
+#' @export
+qlst_k3_cp <- function(x, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, kdf = 5) .Call(wrap__qlst_k3_cp, x, p, waicscores, logscores, rust, nrust, kdf)
+#' R2 lst_k3 densities.
+#' @export
+dlst_k3_cp <- function(x, y = x, rust = FALSE, nrust = 1000, kdf = 5) .Call(wrap__dlst_k3_cp, x, y, rust, nrust, kdf)
+#' R2 lst_k3 CDFs.
+#' @export
+plst_k3_cp <- function(x, y = x, rust = FALSE, nrust = 1000, kdf = 5) .Call(wrap__plst_k3_cp, x, y, rust, nrust, kdf)
+#' R2 lst_k3 deviates.
+#' @export
+rlst_k3_cp <- function(n, x, rust = FALSE, kdf = 5) .Call(wrap__rlst_k3_cp, n, x, rust, kdf)
+#' R2 lst_k3 posterior samples.
+#' @export
+tlst_k3_cp <- function(n, x, kdf = 5) .Call(wrap__tlst_k3_cp, n, x, kdf)
+
+#' R2 gev_k3 quantiles.
+#' @export
+qgev_k3_cp <- function(x, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, kshape = 0) .Call(wrap__qgev_k3_cp, x, p, waicscores, logscores, rust, nrust, kshape)
+#' R2 gev_k3 densities.
+#' @export
+dgev_k3_cp <- function(x, y = x, rust = FALSE, nrust = 1000, kshape = 0) .Call(wrap__dgev_k3_cp, x, y, rust, nrust, kshape)
+#' R2 gev_k3 CDFs.
+#' @export
+pgev_k3_cp <- function(x, y = x, rust = FALSE, nrust = 1000, kshape = 0) .Call(wrap__pgev_k3_cp, x, y, rust, nrust, kshape)
+#' R2 gev_k3 deviates.
+#' @export
+rgev_k3_cp <- function(n, x, rust = FALSE, kshape = 0) .Call(wrap__rgev_k3_cp, n, x, rust, kshape)
+#' R2 gev_k3 posterior samples.
+#' @export
+tgev_k3_cp <- function(n, x, kshape = 0) .Call(wrap__tgev_k3_cp, n, x, kshape)
+
+#' R2 invgamma quantiles.
+#' @export
+qinvgamma_cp <- function(x, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qinvgamma_cp, x, p, waicscores, logscores, rust, nrust)
+#' R2 invgamma densities.
+#' @export
+dinvgamma_cp <- function(x, y = x, rust = FALSE, nrust = 1000) .Call(wrap__dinvgamma_cp, x, y, rust, nrust)
+#' R2 invgamma CDFs.
+#' @export
+pinvgamma_cp <- function(x, y = x, rust = FALSE, nrust = 1000) .Call(wrap__pinvgamma_cp, x, y, rust, nrust)
+#' R2 invgamma deviates.
+#' @export
+rinvgamma_cp <- function(n, x, rust = FALSE) .Call(wrap__rinvgamma_cp, n, x, rust)
+#' R2 invgamma posterior samples.
+#' @export
+tinvgamma_cp <- function(n, x) .Call(wrap__tinvgamma_cp, n, x)
+
+#' R2 invgauss quantiles.
+#' @export
+qinvgauss_cp <- function(x, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qinvgauss_cp, x, p, waicscores, logscores, rust, nrust)
+#' R2 invgauss densities.
+#' @export
+dinvgauss_cp <- function(x, y = x, rust = FALSE, nrust = 1000) .Call(wrap__dinvgauss_cp, x, y, rust, nrust)
+#' R2 invgauss CDFs.
+#' @export
+pinvgauss_cp <- function(x, y = x, rust = FALSE, nrust = 1000) .Call(wrap__pinvgauss_cp, x, y, rust, nrust)
+#' R2 invgauss deviates.
+#' @export
+rinvgauss_cp <- function(n, x, rust = FALSE) .Call(wrap__rinvgauss_cp, n, x, rust)
+#' R2 invgauss posterior samples.
+#' @export
+tinvgauss_cp <- function(n, x) .Call(wrap__tinvgauss_cp, n, x)
+
+#' R2 norm_dmgs quantiles.
+#' @export
+qnorm_dmgs_cp <- function(x, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qnorm_dmgs_cp, x, p, waicscores, logscores, rust, nrust)
+#' R2 norm_dmgs densities.
+#' @export
+dnorm_dmgs_cp <- function(x, y = x, rust = FALSE, nrust = 1000) .Call(wrap__dnorm_dmgs_cp, x, y, rust, nrust)
+#' R2 norm_dmgs CDFs.
+#' @export
+pnorm_dmgs_cp <- function(x, y = x, rust = FALSE, nrust = 1000) .Call(wrap__pnorm_dmgs_cp, x, y, rust, nrust)
+#' R2 norm_dmgs deviates.
+#' @export
+rnorm_dmgs_cp <- function(n, x, rust = FALSE) .Call(wrap__rnorm_dmgs_cp, n, x, rust)
+#' R2 norm_dmgs posterior samples.
+#' @export
+tnorm_dmgs_cp <- function(n, x) .Call(wrap__tnorm_dmgs_cp, n, x)
+
+#' R2 lnorm_dmgs quantiles.
+#' @export
+qlnorm_dmgs_cp <- function(x, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qlnorm_dmgs_cp, x, p, waicscores, logscores, rust, nrust)
+#' R2 lnorm_dmgs densities.
+#' @export
+dlnorm_dmgs_cp <- function(x, y = x, rust = FALSE, nrust = 1000) .Call(wrap__dlnorm_dmgs_cp, x, y, rust, nrust)
+#' R2 lnorm_dmgs CDFs.
+#' @export
+plnorm_dmgs_cp <- function(x, y = x, rust = FALSE, nrust = 1000) .Call(wrap__plnorm_dmgs_cp, x, y, rust, nrust)
+#' R2 lnorm_dmgs deviates.
+#' @export
+rlnorm_dmgs_cp <- function(n, x, rust = FALSE) .Call(wrap__rlnorm_dmgs_cp, n, x, rust)
+#' R2 lnorm_dmgs posterior samples.
+#' @export
+tlnorm_dmgs_cp <- function(n, x) .Call(wrap__tlnorm_dmgs_cp, n, x)
+
+#' R2 exp_p1 quantiles.
+#' @export
+qexp_p1_cp <- function(x, t, t0 = NA, n0 = NA, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qexp_p1_cp, x, t, t0, n0, p, waicscores, logscores, rust, nrust)
+#' R2 exp_p1 densities.
+#' @export
+dexp_p1_cp <- function(x, t, t0 = NA, n0 = NA, y = x, rust = FALSE, nrust = 1000) .Call(wrap__dexp_p1_cp, x, t, t0, n0, y, rust, nrust)
+#' R2 exp_p1 CDFs.
+#' @export
+pexp_p1_cp <- function(x, t, t0 = NA, n0 = NA, y = x, rust = FALSE, nrust = 1000) .Call(wrap__pexp_p1_cp, x, t, t0, n0, y, rust, nrust)
+#' R2 exp_p1 deviates.
+#' @export
+rexp_p1_cp <- function(n, x, t, t0 = NA, n0 = NA, rust = FALSE) .Call(wrap__rexp_p1_cp, n, x, t, t0, n0, rust)
+#' R2 exp_p1 posterior samples.
+#' @export
+texp_p1_cp <- function(n, x, t) .Call(wrap__texp_p1_cp, n, x, t)
+
+#' R2 pareto_p1k2 quantiles.
+#' @export
+qpareto_p1k2_cp <- function(x, t, t0 = NA, n0 = NA, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, kscale = 1) .Call(wrap__qpareto_p1k2_cp, x, t, t0, n0, p, waicscores, logscores, rust, nrust, kscale)
+#' R2 pareto_p1k2 densities.
+#' @export
+dpareto_p1k2_cp <- function(x, t, t0 = NA, n0 = NA, y = x, rust = FALSE, nrust = 1000, kscale = 1) .Call(wrap__dpareto_p1k2_cp, x, t, t0, n0, y, rust, nrust, kscale)
+#' R2 pareto_p1k2 CDFs.
+#' @export
+ppareto_p1k2_cp <- function(x, t, t0 = NA, n0 = NA, y = x, rust = FALSE, nrust = 1000, kscale = 1) .Call(wrap__ppareto_p1k2_cp, x, t, t0, n0, y, rust, nrust, kscale)
+#' R2 pareto_p1k2 deviates.
+#' @export
+rpareto_p1k2_cp <- function(n, x, t, t0 = NA, n0 = NA, rust = FALSE, kscale = 1) .Call(wrap__rpareto_p1k2_cp, n, x, t, t0, n0, rust, kscale)
+#' R2 pareto_p1k2 posterior samples.
+#' @export
+tpareto_p1k2_cp <- function(n, x, t, kscale = 1) .Call(wrap__tpareto_p1k2_cp, n, x, t, kscale)
+
+#' R2 lnorm_p1 quantiles.
+#' @export
+qlnorm_p1_cp <- function(x, t, t0 = NA, n0 = NA, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qlnorm_p1_cp, x, t, t0, n0, p, waicscores, logscores, rust, nrust)
+#' R2 lnorm_p1 densities.
+#' @export
+dlnorm_p1_cp <- function(x, t, t0 = NA, n0 = NA, y = x, rust = FALSE, nrust = 1000) .Call(wrap__dlnorm_p1_cp, x, t, t0, n0, y, rust, nrust)
+#' R2 lnorm_p1 CDFs.
+#' @export
+plnorm_p1_cp <- function(x, t, t0 = NA, n0 = NA, y = x, rust = FALSE, nrust = 1000) .Call(wrap__plnorm_p1_cp, x, t, t0, n0, y, rust, nrust)
+#' R2 lnorm_p1 deviates.
+#' @export
+rlnorm_p1_cp <- function(n, x, t, t0 = NA, n0 = NA, rust = FALSE) .Call(wrap__rlnorm_p1_cp, n, x, t, t0, n0, rust)
+#' R2 lnorm_p1 posterior samples.
+#' @export
+tlnorm_p1_cp <- function(n, x, t) .Call(wrap__tlnorm_p1_cp, n, x, t)
+
+#' R2 logis_p1 quantiles.
+#' @export
+qlogis_p1_cp <- function(x, t, t0 = NA, n0 = NA, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qlogis_p1_cp, x, t, t0, n0, p, waicscores, logscores, rust, nrust)
+#' R2 logis_p1 densities.
+#' @export
+dlogis_p1_cp <- function(x, t, t0 = NA, n0 = NA, y = x, rust = FALSE, nrust = 1000) .Call(wrap__dlogis_p1_cp, x, t, t0, n0, y, rust, nrust)
+#' R2 logis_p1 CDFs.
+#' @export
+plogis_p1_cp <- function(x, t, t0 = NA, n0 = NA, y = x, rust = FALSE, nrust = 1000) .Call(wrap__plogis_p1_cp, x, t, t0, n0, y, rust, nrust)
+#' R2 logis_p1 deviates.
+#' @export
+rlogis_p1_cp <- function(n, x, t, t0 = NA, n0 = NA, rust = FALSE) .Call(wrap__rlogis_p1_cp, n, x, t, t0, n0, rust)
+#' R2 logis_p1 posterior samples.
+#' @export
+tlogis_p1_cp <- function(n, x, t) .Call(wrap__tlogis_p1_cp, n, x, t)
+
+#' R2 cauchy_p1 quantiles.
+#' @export
+qcauchy_p1_cp <- function(x, t, t0 = NA, n0 = NA, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qcauchy_p1_cp, x, t, t0, n0, p, waicscores, logscores, rust, nrust)
+#' R2 cauchy_p1 densities.
+#' @export
+dcauchy_p1_cp <- function(x, t, t0 = NA, n0 = NA, y = x, rust = FALSE, nrust = 1000) .Call(wrap__dcauchy_p1_cp, x, t, t0, n0, y, rust, nrust)
+#' R2 cauchy_p1 CDFs.
+#' @export
+pcauchy_p1_cp <- function(x, t, t0 = NA, n0 = NA, y = x, rust = FALSE, nrust = 1000) .Call(wrap__pcauchy_p1_cp, x, t, t0, n0, y, rust, nrust)
+#' R2 cauchy_p1 deviates.
+#' @export
+rcauchy_p1_cp <- function(n, x, t, t0 = NA, n0 = NA, rust = FALSE) .Call(wrap__rcauchy_p1_cp, n, x, t, t0, n0, rust)
+#' R2 cauchy_p1 posterior samples.
+#' @export
+tcauchy_p1_cp <- function(n, x, t) .Call(wrap__tcauchy_p1_cp, n, x, t)
+
+#' R2 gumbel_p1 quantiles.
+#' @export
+qgumbel_p1_cp <- function(x, t, t0 = NA, n0 = NA, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qgumbel_p1_cp, x, t, t0, n0, p, waicscores, logscores, rust, nrust)
+#' R2 gumbel_p1 densities.
+#' @export
+dgumbel_p1_cp <- function(x, t, t0 = NA, n0 = NA, y = x, rust = FALSE, nrust = 1000) .Call(wrap__dgumbel_p1_cp, x, t, t0, n0, y, rust, nrust)
+#' R2 gumbel_p1 CDFs.
+#' @export
+pgumbel_p1_cp <- function(x, t, t0 = NA, n0 = NA, y = x, rust = FALSE, nrust = 1000) .Call(wrap__pgumbel_p1_cp, x, t, t0, n0, y, rust, nrust)
+#' R2 gumbel_p1 deviates.
+#' @export
+rgumbel_p1_cp <- function(n, x, t, t0 = NA, n0 = NA, rust = FALSE) .Call(wrap__rgumbel_p1_cp, n, x, t, t0, n0, rust)
+#' R2 gumbel_p1 posterior samples.
+#' @export
+tgumbel_p1_cp <- function(n, x, t) .Call(wrap__tgumbel_p1_cp, n, x, t)
+
+#' R2 frechet_p2k1 quantiles.
+#' @export
+qfrechet_p2k1_cp <- function(x, t, t0 = NA, n0 = NA, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, kloc = 0) .Call(wrap__qfrechet_p2k1_cp, x, t, t0, n0, p, waicscores, logscores, rust, nrust, kloc)
+#' R2 frechet_p2k1 densities.
+#' @export
+dfrechet_p2k1_cp <- function(x, t, t0 = NA, n0 = NA, y = x, rust = FALSE, nrust = 1000, kloc = 0) .Call(wrap__dfrechet_p2k1_cp, x, t, t0, n0, y, rust, nrust, kloc)
+#' R2 frechet_p2k1 CDFs.
+#' @export
+pfrechet_p2k1_cp <- function(x, t, t0 = NA, n0 = NA, y = x, rust = FALSE, nrust = 1000, kloc = 0) .Call(wrap__pfrechet_p2k1_cp, x, t, t0, n0, y, rust, nrust, kloc)
+#' R2 frechet_p2k1 deviates.
+#' @export
+rfrechet_p2k1_cp <- function(n, x, t, t0 = NA, n0 = NA, rust = FALSE, kloc = 0) .Call(wrap__rfrechet_p2k1_cp, n, x, t, t0, n0, rust, kloc)
+#' R2 frechet_p2k1 posterior samples.
+#' @export
+tfrechet_p2k1_cp <- function(n, x, t, kloc = 0) .Call(wrap__tfrechet_p2k1_cp, n, x, t, kloc)
+
+#' R2 weibull_p2 quantiles.
+#' @export
+qweibull_p2_cp <- function(x, t, t0 = NA, n0 = NA, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qweibull_p2_cp, x, t, t0, n0, p, waicscores, logscores, rust, nrust)
+#' R2 weibull_p2 densities.
+#' @export
+dweibull_p2_cp <- function(x, t, t0 = NA, n0 = NA, y = x, rust = FALSE, nrust = 1000) .Call(wrap__dweibull_p2_cp, x, t, t0, n0, y, rust, nrust)
+#' R2 weibull_p2 CDFs.
+#' @export
+pweibull_p2_cp <- function(x, t, t0 = NA, n0 = NA, y = x, rust = FALSE, nrust = 1000) .Call(wrap__pweibull_p2_cp, x, t, t0, n0, y, rust, nrust)
+#' R2 weibull_p2 deviates.
+#' @export
+rweibull_p2_cp <- function(n, x, t, t0 = NA, n0 = NA, rust = FALSE) .Call(wrap__rweibull_p2_cp, n, x, t, t0, n0, rust)
+#' R2 weibull_p2 posterior samples.
+#' @export
+tweibull_p2_cp <- function(n, x, t) .Call(wrap__tweibull_p2_cp, n, x, t)
+
+#' R2 gev_p1k3 quantiles.
+#' @export
+qgev_p1k3_cp <- function(x, t, t0 = NA, n0 = NA, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, kshape = 0) .Call(wrap__qgev_p1k3_cp, x, t, t0, n0, p, waicscores, logscores, rust, nrust, kshape)
+#' R2 gev_p1k3 densities.
+#' @export
+dgev_p1k3_cp <- function(x, t, t0 = NA, n0 = NA, y = x, rust = FALSE, nrust = 1000, kshape = 0) .Call(wrap__dgev_p1k3_cp, x, t, t0, n0, y, rust, nrust, kshape)
+#' R2 gev_p1k3 CDFs.
+#' @export
+pgev_p1k3_cp <- function(x, t, t0 = NA, n0 = NA, y = x, rust = FALSE, nrust = 1000, kshape = 0) .Call(wrap__pgev_p1k3_cp, x, t, t0, n0, y, rust, nrust, kshape)
+#' R2 gev_p1k3 deviates.
+#' @export
+rgev_p1k3_cp <- function(n, x, t, t0 = NA, n0 = NA, rust = FALSE, kshape = 0) .Call(wrap__rgev_p1k3_cp, n, x, t, t0, n0, rust, kshape)
+#' R2 gev_p1k3 posterior samples.
+#' @export
+tgev_p1k3_cp <- function(n, x, t, kshape = 0) .Call(wrap__tgev_p1k3_cp, n, x, t, kshape)
+
+#' R2 lst_p1k3 quantiles.
+#' @export
+qlst_p1k3_cp <- function(x, t, t0 = NA, n0 = NA, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, kdf = 10) .Call(wrap__qlst_p1k3_cp, x, t, t0, n0, p, waicscores, logscores, rust, nrust, kdf)
+#' R2 lst_p1k3 densities.
+#' @export
+dlst_p1k3_cp <- function(x, t, t0 = NA, n0 = NA, y = x, rust = FALSE, nrust = 1000, kdf = 10) .Call(wrap__dlst_p1k3_cp, x, t, t0, n0, y, rust, nrust, kdf)
+#' R2 lst_p1k3 CDFs.
+#' @export
+plst_p1k3_cp <- function(x, t, t0 = NA, n0 = NA, y = x, rust = FALSE, nrust = 1000, kdf = 10) .Call(wrap__plst_p1k3_cp, x, t, t0, n0, y, rust, nrust, kdf)
+#' R2 lst_p1k3 deviates.
+#' @export
+rlst_p1k3_cp <- function(n, x, t, t0 = NA, n0 = NA, rust = FALSE, kdf = 10) .Call(wrap__rlst_p1k3_cp, n, x, t, t0, n0, rust, kdf)
+#' R2 lst_p1k3 posterior samples.
+#' @export
+tlst_p1k3_cp <- function(n, x, t, kdf = 10) .Call(wrap__tlst_p1k3_cp, n, x, t, kdf)
+
+#' R2 norm_p12 quantiles.
+#' @export
+qnorm_p12_cp <- function(x, t1, t2, t01 = NA, t02 = NA, n01 = NA, n02 = NA, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qnorm_p12_cp, x, t1, t2, t01, t02, n01, n02, p, waicscores, logscores, rust, nrust)
+#' @export
+dnorm_p12_cp <- function(x, t1, t2, t01 = NA, t02 = NA, n01 = NA, n02 = NA, y = x, rust = FALSE, nrust = 1000) .Call(wrap__dnorm_p12_cp, x, t1, t2, t01, t02, n01, n02, y, rust, nrust)
+#' @export
+pnorm_p12_cp <- function(x, t1, t2, t01 = NA, t02 = NA, n01 = NA, n02 = NA, y = x, rust = FALSE, nrust = 1000) .Call(wrap__pnorm_p12_cp, x, t1, t2, t01, t02, n01, n02, y, rust, nrust)
+#' @export
+rnorm_p12_cp <- function(n, x, t1, t2, t01 = NA, t02 = NA, n01 = NA, n02 = NA, rust = FALSE) .Call(wrap__rnorm_p12_cp, n, x, t1, t2, t01, t02, n01, n02, rust)
+#' @export
+tnorm_p12_cp <- function(n, x, t1, t2) .Call(wrap__tnorm_p12_cp, n, x, t1, t2)
+
+#' R2 gev_p123 quantiles.
+#' @export
+qgev_p123_cp <- function(x, t1, t2, t3, t01 = NA, t02 = NA, t03 = NA, n01 = NA, n02 = NA, n03 = NA, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qgev_p123_cp, x, t1, t2, t3, t01, t02, t03, n01, n02, n03, p, waicscores, logscores, rust, nrust)
+#' @export
+dgev_p123_cp <- function(x, t1, t2, t3, t01 = NA, t02 = NA, t03 = NA, n01 = NA, n02 = NA, n03 = NA, y = x, rust = FALSE, nrust = 1000) .Call(wrap__dgev_p123_cp, x, t1, t2, t3, t01, t02, t03, n01, n02, n03, y, rust, nrust)
+#' @export
+pgev_p123_cp <- function(x, t1, t2, t3, t01 = NA, t02 = NA, t03 = NA, n01 = NA, n02 = NA, n03 = NA, y = x, rust = FALSE, nrust = 1000) .Call(wrap__pgev_p123_cp, x, t1, t2, t3, t01, t02, t03, n01, n02, n03, y, rust, nrust)
+#' @export
+rgev_p123_cp <- function(n, x, t1, t2, t3, t01 = NA, t02 = NA, t03 = NA, n01 = NA, n02 = NA, n03 = NA, rust = FALSE) .Call(wrap__rgev_p123_cp, n, x, t1, t2, t3, t01, t02, t03, n01, n02, n03, rust)
+#' @export
+tgev_p123_cp <- function(n, x, t1, t2, t3) .Call(wrap__tgev_p123_cp, n, x, t1, t2, t3)
+
+#' R2 gev_p1n quantiles.
+#' @export
+qgev_p1n_cp <- function(x, t, t0 = NA, n0 = NA, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qgev_p1n_cp, x, t, t0, n0, p, waicscores, logscores, rust, nrust)
+#' @export
+dgev_p1n_cp <- function(x, t, t0 = NA, n0 = NA, y = x, rust = FALSE, nrust = 1000) .Call(wrap__dgev_p1n_cp, x, t, t0, n0, y, rust, nrust)
+#' @export
+pgev_p1n_cp <- function(x, t, t0 = NA, n0 = NA, y = x, rust = FALSE, nrust = 1000) .Call(wrap__pgev_p1n_cp, x, t, t0, n0, y, rust, nrust)
+#' @export
+rgev_p1n_cp <- function(n, x, t, t0 = NA, n0 = NA, rust = FALSE) .Call(wrap__rgev_p1n_cp, n, x, t, t0, n0, rust)
+#' @export
+tgev_p1n_cp <- function(n, x, t) .Call(wrap__tgev_p1n_cp, n, x, t)

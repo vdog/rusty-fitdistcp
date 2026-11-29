@@ -74,7 +74,7 @@
 //! 5. **`means` is accepted and passed through** to the core
 //!    [`PredictionRequest`]; the core does not yet consume it (W14/Phase 2).
 
-use numpy::{IntoPyArray, PyArray1, PyArray2, PyReadonlyArray1};
+use numpy::{IntoPyArray, PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use pyo3::Py;
@@ -86,8 +86,11 @@ use fitdistcp_core::api::{
 };
 use fitdistcp_core::dmgs::DmgsModel;
 use fitdistcp_core::models::{
-    Exponential, Gamma, GammaScale, GenExtreme, GenExtremeP1, GenExtremeP12, GenPareto, Gumbel,
-    LogNormal, Normal, NormalP1, Weibull,
+    Cauchy, CauchyP1, Derivatives, ExpP1, Exponential, FrechetK1, FrechetP2K1, Gamma, GammaScale,
+    GenExtreme, GenExtremeP1, GenExtremeP12, GenExtremeP123, GenExtremeP1N, GenPareto, GevK3,
+    GevP1K3, GnormK3, Gumbel, GumbelP1, HalfNormal, InvGamma, InvGauss, LnormDmgs, LnormP1,
+    LogNormal, LogisP1, Logistic, LstK3, LstP1K3, NormDmgs, Normal, NormalP1, NormalP12, ParetoK2,
+    ParetoP1K2, Uniform, Weibull, WeibullP2,
 };
 
 // ---------------------------------------------------------------------------
@@ -207,6 +210,25 @@ fn decenter_fit(r: &FitResult, mean_t: f64) -> FitResult {
 /// The reference fits on the centered predictors and then decenters the reported
 /// intercepts: `a_ret = a_c - b*mean(t1)` and `sc1_ret = sc1_c - sc2*mean(t2)`.
 /// The slopes/scale/shape are unchanged.
+
+fn decenter_fit_pairs(r: &FitResult, pairs: &[(usize, usize, f64)]) -> FitResult {
+    let mut out = r.clone();
+    for &(intercept, slope, mean_t) in pairs {
+        if out.ml_params.len() > intercept.max(slope) {
+            out.ml_params[intercept] -= out.ml_params[slope] * mean_t;
+        }
+        if out.cp_params.len() > intercept.max(slope) {
+            out.cp_params[intercept] -= out.cp_params[slope] * mean_t;
+        }
+    }
+    out
+}
+
+fn predictor_columns(t: PyReadonlyArray2<'_, f64>) -> Vec<Vec<f64>> {
+    let a = t.as_array();
+    (0..a.ncols()).map(|j| a.column(j).to_vec()).collect()
+}
+
 fn decenter_fit_p12(r: &FitResult, mean_t1: f64, mean_t2: f64) -> FitResult {
     let mut out = r.clone();
     if out.ml_params.len() >= 5 {
@@ -765,6 +787,141 @@ fn ref_rvs_ru_only_dict<'py>(
     put_theta_samples(py, &d, &r.theta_samples)?;
     d.set_item("cp_method", cp_method)?;
     put_fit_flags(&d, r)?;
+    Ok(d)
+}
+
+// ---------------------------------------------------------------------------
+// R2 generic wrapper helpers.
+// ---------------------------------------------------------------------------
+
+#[allow(clippy::too_many_arguments)]
+fn ppf_model_ref<'py, M, F>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    p: Vec<f64>,
+    waicscores: bool,
+    logscores: bool,
+    ru: bool,
+    ru_nsamples: usize,
+    make: F,
+    cp_method: &str,
+) -> PyResult<(FitResult, PredictionRequest, M, Bound<'py, PyDict>)>
+where
+    M: DmgsModel
+        + fitdistcp_core::dmgs::sampling::PosteriorDensity
+        + fitdistcp_core::logscores::DiagnosticsLogScores
+        + fitdistcp_core::waic::DiagnosticsWaic
+        + Clone
+        + Sync,
+    F: FnOnce() -> M,
+{
+    let diagnostics = diagnostics_request(waicscores, logscores);
+    let x = x.as_slice()?.to_vec();
+    let mut req = make_request(x.clone(), Vec::new(), p, None, None, None, None);
+    req.ru = ru_config(ru, ru_nsamples);
+    let model = make();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model.clone(), &req, &init);
+    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    let d = ref_ppf_dict(py, &r, model.clone(), &x, cp_method)?;
+    Ok((r, req, model, d))
+}
+
+fn pdf_model_ref<'py, M, F>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+    make: F,
+    cp_method: &str,
+) -> PyResult<(FitResult, M, Vec<f64>, Bound<'py, PyDict>)>
+where
+    M: DmgsModel + fitdistcp_core::dmgs::sampling::PosteriorDensity + Clone + Sync,
+    F: FnOnce() -> M,
+{
+    let _ = (ru, ru_nsamples);
+    let x = x.as_slice()?.to_vec();
+    let y = match y {
+        Some(v) => v.as_slice()?.to_vec(),
+        None => x.clone(),
+    };
+    let mut req = make_request(x, y.clone(), vec![0.5], None, None, None, None);
+    req.ru = ru_config(ru, ru_nsamples);
+    let model = make();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model.clone(), &req, &init);
+    let d = ref_pdf_dict(py, &r, cp_method)?;
+    Ok((r, model, y, d))
+}
+
+fn cdf_model_ref<'py, M, F>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+    make: F,
+    cp_method: &str,
+) -> PyResult<Bound<'py, PyDict>>
+where
+    M: DmgsModel + fitdistcp_core::dmgs::sampling::PosteriorDensity + Clone + Sync,
+    F: FnOnce() -> M,
+{
+    let (r, model, y, _) = pdf_model_ref(py, x, y, ru, ru_nsamples, make, cp_method)?;
+    let ml_cdf = cdf_at(&model, &r.ml_params, &y);
+    let cp_cdf = cdf_at(&model, &r.cp_params, &y);
+    ref_cdf_dict(py, &r, ml_cdf, cp_cdf, cp_method)
+}
+
+fn rvs_model_ref<'py, M, F>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    ru: bool,
+    mlcp: bool,
+    make: F,
+    cp_method: &str,
+) -> PyResult<Bound<'py, PyDict>>
+where
+    M: DmgsModel + fitdistcp_core::dmgs::sampling::PosteriorDensity + Clone + Sync,
+    F: FnOnce() -> M,
+{
+    let x = x.as_slice()?.to_vec();
+    let p = if mlcp {
+        rvs_uniform_probs(py, n)?
+    } else {
+        vec![0.5]
+    };
+    let mut req = make_request(x.clone(), x, p, None, None, None, None);
+    req.ru = ru_config(ru, n);
+    let model = make();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    if !mlcp {
+        return ref_rvs_ru_only_dict(py, &r, cp_method);
+    }
+    ref_rvs_dict(py, &r, cp_method)
+}
+
+fn theta_model_ref<'py, M, F>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    make: F,
+) -> PyResult<Bound<'py, PyDict>>
+where
+    M: DmgsModel + fitdistcp_core::dmgs::sampling::PosteriorDensity + Clone + Sync,
+    F: FnOnce() -> M,
+{
+    let x = x.as_slice()?.to_vec();
+    let mut req = make_request(x, Vec::new(), vec![0.5], None, None, None, None);
+    req.ru = ru_config(true, n);
+    let model = make();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let d = PyDict::new(py);
+    put_theta_samples(py, &d, &r.theta_samples)?;
     Ok(d)
 }
 
@@ -3303,6 +3460,2885 @@ fn rvs_exp<'py>(
 /// reference API is provided by the thin Python submodules under
 /// `python/fitdistcp/`. `pyproject.toml` sets `module-name =
 /// "fitdistcp._fitdistcp"`, so this must export `PyInit__fitdistcp`.
+
+// ---------------------------------------------------------------------------
+// R2 generated reference wrappers.
+// ---------------------------------------------------------------------------
+
+#[pyfunction]
+#[pyo3(signature = (x, p, waicscores=false, logscores=false, ru=false, ru_nsamples=100000))]
+#[allow(clippy::too_many_arguments)]
+fn ppf_cauchy_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    p: PyReadonlyArray1<'py, f64>,
+    waicscores: bool,
+    logscores: bool,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    ppf_model_ref(
+        py,
+        x,
+        p.as_slice()?.to_vec(),
+        waicscores,
+        logscores,
+        ru,
+        ru_nsamples,
+        || Cauchy,
+        RHP_DMGS_CPMETHOD,
+    )
+    .map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, y=None, ru=false, ru_nsamples=1000))]
+fn pdf_cauchy_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    pdf_model_ref(py, x, y, ru, ru_nsamples, || Cauchy, RHP_DMGS_CPMETHOD).map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, y=None, ru=false, ru_nsamples=1000))]
+fn cdf_cauchy_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    cdf_model_ref(py, x, y, ru, ru_nsamples, || Cauchy, RHP_DMGS_CPMETHOD)
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, ru=false, mlcp=true))]
+fn rvs_cauchy_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    ru: bool,
+    mlcp: bool,
+) -> PyResult<Bound<'py, PyDict>> {
+    rvs_model_ref(py, n, x, ru, mlcp, || Cauchy, RHP_DMGS_CPMETHOD)
+}
+#[pyfunction]
+#[pyo3(signature = (n, x))]
+fn theta_cauchy_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    theta_model_ref(py, n, x, || Cauchy)
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, p, waicscores=false, logscores=false, ru=false, ru_nsamples=100000))]
+#[allow(clippy::too_many_arguments)]
+fn ppf_logis_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    p: PyReadonlyArray1<'py, f64>,
+    waicscores: bool,
+    logscores: bool,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    ppf_model_ref(
+        py,
+        x,
+        p.as_slice()?.to_vec(),
+        waicscores,
+        logscores,
+        ru,
+        ru_nsamples,
+        || Logistic,
+        RHP_DMGS_CPMETHOD,
+    )
+    .map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, y=None, ru=false, ru_nsamples=1000))]
+fn pdf_logis_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    pdf_model_ref(py, x, y, ru, ru_nsamples, || Logistic, RHP_DMGS_CPMETHOD).map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, y=None, ru=false, ru_nsamples=1000))]
+fn cdf_logis_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    cdf_model_ref(py, x, y, ru, ru_nsamples, || Logistic, RHP_DMGS_CPMETHOD)
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, ru=false, mlcp=true))]
+fn rvs_logis_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    ru: bool,
+    mlcp: bool,
+) -> PyResult<Bound<'py, PyDict>> {
+    rvs_model_ref(py, n, x, ru, mlcp, || Logistic, RHP_DMGS_CPMETHOD)
+}
+#[pyfunction]
+#[pyo3(signature = (n, x))]
+fn theta_logis_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    theta_model_ref(py, n, x, || Logistic)
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, p, waicscores=false, logscores=false, ru=false, ru_nsamples=100000, kloc=0.0))]
+#[allow(clippy::too_many_arguments)]
+fn ppf_frechet_k1_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    p: PyReadonlyArray1<'py, f64>,
+    waicscores: bool,
+    logscores: bool,
+    ru: bool,
+    ru_nsamples: usize,
+    kloc: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    ppf_model_ref(
+        py,
+        x,
+        p.as_slice()?.to_vec(),
+        waicscores,
+        logscores,
+        ru,
+        ru_nsamples,
+        || FrechetK1::new(kloc),
+        RHP_DMGS_CPMETHOD,
+    )
+    .map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, y=None, ru=false, ru_nsamples=1000, kloc=0.0))]
+fn pdf_frechet_k1_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+    kloc: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    pdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || FrechetK1::new(kloc),
+        RHP_DMGS_CPMETHOD,
+    )
+    .map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, y=None, ru=false, ru_nsamples=1000, kloc=0.0))]
+fn cdf_frechet_k1_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+    kloc: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    cdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || FrechetK1::new(kloc),
+        RHP_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, ru=false, mlcp=true, kloc=0.0))]
+fn rvs_frechet_k1_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    ru: bool,
+    mlcp: bool,
+    kloc: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    rvs_model_ref(
+        py,
+        n,
+        x,
+        ru,
+        mlcp,
+        || FrechetK1::new(kloc),
+        RHP_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, kloc=0.0))]
+fn theta_frechet_k1_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    kloc: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    theta_model_ref(py, n, x, || FrechetK1::new(kloc))
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, p, waicscores=false, logscores=false, ru=false, ru_nsamples=100000))]
+#[allow(clippy::too_many_arguments)]
+fn ppf_halfnorm_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    p: PyReadonlyArray1<'py, f64>,
+    waicscores: bool,
+    logscores: bool,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    ppf_model_ref(
+        py,
+        x,
+        p.as_slice()?.to_vec(),
+        waicscores,
+        logscores,
+        ru,
+        ru_nsamples,
+        || HalfNormal,
+        RHP_DMGS_CPMETHOD,
+    )
+    .map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, y=None, ru=false, ru_nsamples=1000))]
+fn pdf_halfnorm_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    pdf_model_ref(py, x, y, ru, ru_nsamples, || HalfNormal, RHP_DMGS_CPMETHOD).map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, y=None, ru=false, ru_nsamples=1000))]
+fn cdf_halfnorm_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    cdf_model_ref(py, x, y, ru, ru_nsamples, || HalfNormal, RHP_DMGS_CPMETHOD)
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, ru=false, mlcp=true))]
+fn rvs_halfnorm_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    ru: bool,
+    mlcp: bool,
+) -> PyResult<Bound<'py, PyDict>> {
+    rvs_model_ref(py, n, x, ru, mlcp, || HalfNormal, RHP_DMGS_CPMETHOD)
+}
+#[pyfunction]
+#[pyo3(signature = (n, x))]
+fn theta_halfnorm_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    theta_model_ref(py, n, x, || HalfNormal)
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, p, waicscores=false, logscores=false, ru=false, ru_nsamples=100000))]
+#[allow(clippy::too_many_arguments)]
+fn ppf_unif_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    p: PyReadonlyArray1<'py, f64>,
+    waicscores: bool,
+    logscores: bool,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    ppf_model_ref(
+        py,
+        x,
+        p.as_slice()?.to_vec(),
+        waicscores,
+        logscores,
+        ru,
+        ru_nsamples,
+        || Uniform,
+        ADHOC_DMGS_CPMETHOD,
+    )
+    .map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, y=None, ru=false, ru_nsamples=1000))]
+fn pdf_unif_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    pdf_model_ref(py, x, y, ru, ru_nsamples, || Uniform, ADHOC_DMGS_CPMETHOD).map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, y=None, ru=false, ru_nsamples=1000))]
+fn cdf_unif_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    cdf_model_ref(py, x, y, ru, ru_nsamples, || Uniform, ADHOC_DMGS_CPMETHOD)
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, ru=false, mlcp=true))]
+fn rvs_unif_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    ru: bool,
+    mlcp: bool,
+) -> PyResult<Bound<'py, PyDict>> {
+    rvs_model_ref(py, n, x, ru, mlcp, || Uniform, ADHOC_DMGS_CPMETHOD)
+}
+#[pyfunction]
+#[pyo3(signature = (n, x))]
+fn theta_unif_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    theta_model_ref(py, n, x, || Uniform)
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, p, waicscores=false, logscores=false, ru=false, ru_nsamples=100000, kscale=1.0))]
+#[allow(clippy::too_many_arguments)]
+fn ppf_pareto_k2_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    p: PyReadonlyArray1<'py, f64>,
+    waicscores: bool,
+    logscores: bool,
+    ru: bool,
+    ru_nsamples: usize,
+    kscale: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    ppf_model_ref(
+        py,
+        x,
+        p.as_slice()?.to_vec(),
+        waicscores,
+        logscores,
+        ru,
+        ru_nsamples,
+        || ParetoK2::new(kscale),
+        RHP_DMGS_CPMETHOD,
+    )
+    .map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, y=None, ru=false, ru_nsamples=1000, kscale=1.0))]
+fn pdf_pareto_k2_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+    kscale: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    pdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || ParetoK2::new(kscale),
+        RHP_DMGS_CPMETHOD,
+    )
+    .map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, y=None, ru=false, ru_nsamples=1000, kscale=1.0))]
+fn cdf_pareto_k2_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+    kscale: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    cdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || ParetoK2::new(kscale),
+        RHP_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, ru=false, mlcp=true, kscale=1.0))]
+fn rvs_pareto_k2_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    ru: bool,
+    mlcp: bool,
+    kscale: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    rvs_model_ref(
+        py,
+        n,
+        x,
+        ru,
+        mlcp,
+        || ParetoK2::new(kscale),
+        RHP_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, kscale=1.0))]
+fn theta_pareto_k2_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    kscale: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    theta_model_ref(py, n, x, || ParetoK2::new(kscale))
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, p, waicscores=false, logscores=false, ru=false, ru_nsamples=100000, kbeta=4.0))]
+#[allow(clippy::too_many_arguments)]
+fn ppf_gnorm_k3_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    p: PyReadonlyArray1<'py, f64>,
+    waicscores: bool,
+    logscores: bool,
+    ru: bool,
+    ru_nsamples: usize,
+    kbeta: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    ppf_model_ref(
+        py,
+        x,
+        p.as_slice()?.to_vec(),
+        waicscores,
+        logscores,
+        ru,
+        ru_nsamples,
+        || GnormK3::new(kbeta),
+        RHP_DMGS_CPMETHOD,
+    )
+    .map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, y=None, ru=false, ru_nsamples=1000, kbeta=4.0))]
+fn pdf_gnorm_k3_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+    kbeta: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    pdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || GnormK3::new(kbeta),
+        RHP_DMGS_CPMETHOD,
+    )
+    .map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, y=None, ru=false, ru_nsamples=1000, kbeta=4.0))]
+fn cdf_gnorm_k3_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+    kbeta: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    cdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || GnormK3::new(kbeta),
+        RHP_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, ru=false, mlcp=true, kbeta=4.0))]
+fn rvs_gnorm_k3_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    ru: bool,
+    mlcp: bool,
+    kbeta: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    rvs_model_ref(
+        py,
+        n,
+        x,
+        ru,
+        mlcp,
+        || GnormK3::new(kbeta),
+        RHP_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, kbeta=4.0))]
+fn theta_gnorm_k3_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    kbeta: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    theta_model_ref(py, n, x, || GnormK3::new(kbeta))
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, p, waicscores=false, logscores=false, ru=false, ru_nsamples=100000, kdf=5.0))]
+#[allow(clippy::too_many_arguments)]
+fn ppf_lst_k3_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    p: PyReadonlyArray1<'py, f64>,
+    waicscores: bool,
+    logscores: bool,
+    ru: bool,
+    ru_nsamples: usize,
+    kdf: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    ppf_model_ref(
+        py,
+        x,
+        p.as_slice()?.to_vec(),
+        waicscores,
+        logscores,
+        ru,
+        ru_nsamples,
+        || LstK3::new(kdf),
+        RHP_DMGS_CPMETHOD,
+    )
+    .map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, y=None, ru=false, ru_nsamples=1000, kdf=5.0))]
+fn pdf_lst_k3_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+    kdf: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    pdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || LstK3::new(kdf),
+        RHP_DMGS_CPMETHOD,
+    )
+    .map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, y=None, ru=false, ru_nsamples=1000, kdf=5.0))]
+fn cdf_lst_k3_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+    kdf: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    cdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || LstK3::new(kdf),
+        RHP_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, ru=false, mlcp=true, kdf=5.0))]
+fn rvs_lst_k3_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    ru: bool,
+    mlcp: bool,
+    kdf: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    rvs_model_ref(py, n, x, ru, mlcp, || LstK3::new(kdf), RHP_DMGS_CPMETHOD)
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, kdf=5.0))]
+fn theta_lst_k3_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    kdf: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    theta_model_ref(py, n, x, || LstK3::new(kdf))
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, p, waicscores=false, logscores=false, ru=false, ru_nsamples=100000, kshape=0.0))]
+#[allow(clippy::too_many_arguments)]
+fn ppf_gev_k3_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    p: PyReadonlyArray1<'py, f64>,
+    waicscores: bool,
+    logscores: bool,
+    ru: bool,
+    ru_nsamples: usize,
+    kshape: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    ppf_model_ref(
+        py,
+        x,
+        p.as_slice()?.to_vec(),
+        waicscores,
+        logscores,
+        ru,
+        ru_nsamples,
+        || GevK3::new(kshape),
+        CRHPFLAT_DMGS_CPMETHOD,
+    )
+    .map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, y=None, ru=false, ru_nsamples=1000, kshape=0.0))]
+fn pdf_gev_k3_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+    kshape: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    pdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || GevK3::new(kshape),
+        CRHPFLAT_DMGS_CPMETHOD,
+    )
+    .map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, y=None, ru=false, ru_nsamples=1000, kshape=0.0))]
+fn cdf_gev_k3_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+    kshape: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    cdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || GevK3::new(kshape),
+        CRHPFLAT_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, ru=false, mlcp=true, kshape=0.0))]
+fn rvs_gev_k3_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    ru: bool,
+    mlcp: bool,
+    kshape: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    rvs_model_ref(
+        py,
+        n,
+        x,
+        ru,
+        mlcp,
+        || GevK3::new(kshape),
+        CRHPFLAT_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, kshape=0.0))]
+fn theta_gev_k3_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    kshape: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    theta_model_ref(py, n, x, || GevK3::new(kshape))
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, p, waicscores=false, logscores=false, ru=false, ru_nsamples=100000))]
+#[allow(clippy::too_many_arguments)]
+fn ppf_invgamma_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    p: PyReadonlyArray1<'py, f64>,
+    waicscores: bool,
+    logscores: bool,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    ppf_model_ref(
+        py,
+        x,
+        p.as_slice()?.to_vec(),
+        waicscores,
+        logscores,
+        ru,
+        ru_nsamples,
+        || InvGamma,
+        ADHOC_DMGS_CPMETHOD,
+    )
+    .map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, y=None, ru=false, ru_nsamples=1000))]
+fn pdf_invgamma_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    pdf_model_ref(py, x, y, ru, ru_nsamples, || InvGamma, ADHOC_DMGS_CPMETHOD).map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, y=None, ru=false, ru_nsamples=1000))]
+fn cdf_invgamma_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    cdf_model_ref(py, x, y, ru, ru_nsamples, || InvGamma, ADHOC_DMGS_CPMETHOD)
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, ru=false, mlcp=true))]
+fn rvs_invgamma_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    ru: bool,
+    mlcp: bool,
+) -> PyResult<Bound<'py, PyDict>> {
+    rvs_model_ref(py, n, x, ru, mlcp, || InvGamma, ADHOC_DMGS_CPMETHOD)
+}
+#[pyfunction]
+#[pyo3(signature = (n, x))]
+fn theta_invgamma_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    theta_model_ref(py, n, x, || InvGamma)
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, p, waicscores=false, logscores=false, ru=false, ru_nsamples=100000))]
+#[allow(clippy::too_many_arguments)]
+fn ppf_invgauss_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    p: PyReadonlyArray1<'py, f64>,
+    waicscores: bool,
+    logscores: bool,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    ppf_model_ref(
+        py,
+        x,
+        p.as_slice()?.to_vec(),
+        waicscores,
+        logscores,
+        ru,
+        ru_nsamples,
+        || InvGauss,
+        ADHOC_DMGS_CPMETHOD,
+    )
+    .map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, y=None, ru=false, ru_nsamples=1000))]
+fn pdf_invgauss_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    pdf_model_ref(py, x, y, ru, ru_nsamples, || InvGauss, ADHOC_DMGS_CPMETHOD).map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, y=None, ru=false, ru_nsamples=1000))]
+fn cdf_invgauss_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    cdf_model_ref(py, x, y, ru, ru_nsamples, || InvGauss, ADHOC_DMGS_CPMETHOD)
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, ru=false, mlcp=true))]
+fn rvs_invgauss_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    ru: bool,
+    mlcp: bool,
+) -> PyResult<Bound<'py, PyDict>> {
+    rvs_model_ref(py, n, x, ru, mlcp, || InvGauss, ADHOC_DMGS_CPMETHOD)
+}
+#[pyfunction]
+#[pyo3(signature = (n, x))]
+fn theta_invgauss_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    theta_model_ref(py, n, x, || InvGauss)
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, p, waicscores=false, logscores=false, ru=false, ru_nsamples=100000))]
+#[allow(clippy::too_many_arguments)]
+fn ppf_norm_dmgs_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    p: PyReadonlyArray1<'py, f64>,
+    waicscores: bool,
+    logscores: bool,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    ppf_model_ref(
+        py,
+        x,
+        p.as_slice()?.to_vec(),
+        waicscores,
+        logscores,
+        ru,
+        ru_nsamples,
+        || NormDmgs,
+        RHP_DMGS_CPMETHOD,
+    )
+    .map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, y=None, ru=false, ru_nsamples=1000))]
+fn pdf_norm_dmgs_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    pdf_model_ref(py, x, y, ru, ru_nsamples, || NormDmgs, RHP_DMGS_CPMETHOD).map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, y=None, ru=false, ru_nsamples=1000))]
+fn cdf_norm_dmgs_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    cdf_model_ref(py, x, y, ru, ru_nsamples, || NormDmgs, RHP_DMGS_CPMETHOD)
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, ru=false, mlcp=true))]
+fn rvs_norm_dmgs_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    ru: bool,
+    mlcp: bool,
+) -> PyResult<Bound<'py, PyDict>> {
+    rvs_model_ref(py, n, x, ru, mlcp, || NormDmgs, RHP_DMGS_CPMETHOD)
+}
+#[pyfunction]
+#[pyo3(signature = (n, x))]
+fn theta_norm_dmgs_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    theta_model_ref(py, n, x, || NormDmgs)
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, p, waicscores=false, logscores=false, ru=false, ru_nsamples=100000))]
+#[allow(clippy::too_many_arguments)]
+fn ppf_lnorm_dmgs_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    p: PyReadonlyArray1<'py, f64>,
+    waicscores: bool,
+    logscores: bool,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    ppf_model_ref(
+        py,
+        x,
+        p.as_slice()?.to_vec(),
+        waicscores,
+        logscores,
+        ru,
+        ru_nsamples,
+        || LnormDmgs,
+        RHP_DMGS_CPMETHOD,
+    )
+    .map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, y=None, ru=false, ru_nsamples=1000))]
+fn pdf_lnorm_dmgs_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    pdf_model_ref(py, x, y, ru, ru_nsamples, || LnormDmgs, RHP_DMGS_CPMETHOD).map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, y=None, ru=false, ru_nsamples=1000))]
+fn cdf_lnorm_dmgs_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    cdf_model_ref(py, x, y, ru, ru_nsamples, || LnormDmgs, RHP_DMGS_CPMETHOD)
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, ru=false, mlcp=true))]
+fn rvs_lnorm_dmgs_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    ru: bool,
+    mlcp: bool,
+) -> PyResult<Bound<'py, PyDict>> {
+    rvs_model_ref(py, n, x, ru, mlcp, || LnormDmgs, RHP_DMGS_CPMETHOD)
+}
+#[pyfunction]
+#[pyo3(signature = (n, x))]
+fn theta_lnorm_dmgs_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    theta_model_ref(py, n, x, || LnormDmgs)
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, t, t0=None, n0=None, p=None, waicscores=false, logscores=false, ru=false, ru_nsamples=100000))]
+#[allow(clippy::too_many_arguments)]
+fn ppf_exp_p1_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    p: Option<PyReadonlyArray1<'py, f64>>,
+    waicscores: bool,
+    logscores: bool,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0v = maket0(&t, t0, n0)?;
+    let p = match p {
+        Some(v) => v.as_slice()?.to_vec(),
+        None => (1..10).map(|i| i as f64 * 0.1).collect(),
+    };
+    let t0 = t0v;
+    let out = ppf_model_ref(
+        py,
+        x,
+        p,
+        waicscores,
+        logscores,
+        ru,
+        ru_nsamples,
+        || ExpP1::new(t, t0, n0.unwrap_or(1.0)),
+        CRHPFLAT_DMGS_CPMETHOD,
+    )?;
+    let (raw, _req, model, d) = out;
+    let mean_t = model.mean_t();
+    let r = decenter_fit(&raw, mean_t);
+    // Rebuild using the decentered parameter values while retaining the arrays
+    // already produced by the shared dictionary helper.
+    put_arr(py, &d, "ml_params", r.ml_params)?;
+    put_arr(py, &d, "cp_params", r.cp_params)?;
+    Ok(d)
+}
+#[pyfunction]
+#[pyo3(signature = (x, t, t0=None, n0=None, y=None, ru=false, ru_nsamples=1000))]
+#[allow(clippy::too_many_arguments)]
+fn pdf_exp_p1_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = maket0(&t, t0, n0)?;
+    pdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || ExpP1::new(t, t0, n0.unwrap_or(1.0)),
+        CRHPFLAT_DMGS_CPMETHOD,
+    )
+    .map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, t, t0=None, n0=None, y=None, ru=false, ru_nsamples=1000))]
+#[allow(clippy::too_many_arguments)]
+fn cdf_exp_p1_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = maket0(&t, t0, n0)?;
+    cdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || ExpP1::new(t, t0, n0.unwrap_or(1.0)),
+        CRHPFLAT_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, t, t0=None, n0=None, ru=false, mlcp=true))]
+fn rvs_exp_p1_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    ru: bool,
+    mlcp: bool,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = maket0(&t, t0, n0)?;
+    rvs_model_ref(
+        py,
+        n,
+        x,
+        ru,
+        mlcp,
+        || ExpP1::new(t, t0, n0.unwrap_or(1.0)),
+        CRHPFLAT_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, t))]
+fn theta_exp_p1_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = 0.0;
+    let n0 = Some(1.0);
+    theta_model_ref(py, n, x, || ExpP1::new(t, t0, n0.unwrap_or(1.0)))
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, t, t0=None, n0=None, p=None, waicscores=false, logscores=false, ru=false, ru_nsamples=100000, kscale=1.0))]
+#[allow(clippy::too_many_arguments)]
+fn ppf_pareto_p1k2_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    p: Option<PyReadonlyArray1<'py, f64>>,
+    waicscores: bool,
+    logscores: bool,
+    ru: bool,
+    ru_nsamples: usize,
+    kscale: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0v = maket0(&t, t0, n0)?;
+    let p = match p {
+        Some(v) => v.as_slice()?.to_vec(),
+        None => (1..10).map(|i| i as f64 * 0.1).collect(),
+    };
+    let t0 = t0v;
+    let out = ppf_model_ref(
+        py,
+        x,
+        p,
+        waicscores,
+        logscores,
+        ru,
+        ru_nsamples,
+        || ParetoP1K2::new(t, t0, n0.unwrap_or(1.0), kscale),
+        CRHPFLAT_DMGS_CPMETHOD,
+    )?;
+    let (raw, _req, model, d) = out;
+    let mean_t = model.mean_t();
+    let r = decenter_fit(&raw, mean_t);
+    // Rebuild using the decentered parameter values while retaining the arrays
+    // already produced by the shared dictionary helper.
+    put_arr(py, &d, "ml_params", r.ml_params)?;
+    put_arr(py, &d, "cp_params", r.cp_params)?;
+    Ok(d)
+}
+#[pyfunction]
+#[pyo3(signature = (x, t, t0=None, n0=None, y=None, ru=false, ru_nsamples=1000, kscale=1.0))]
+#[allow(clippy::too_many_arguments)]
+fn pdf_pareto_p1k2_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+    kscale: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = maket0(&t, t0, n0)?;
+    pdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || ParetoP1K2::new(t, t0, n0.unwrap_or(1.0), kscale),
+        CRHPFLAT_DMGS_CPMETHOD,
+    )
+    .map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, t, t0=None, n0=None, y=None, ru=false, ru_nsamples=1000, kscale=1.0))]
+#[allow(clippy::too_many_arguments)]
+fn cdf_pareto_p1k2_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+    kscale: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = maket0(&t, t0, n0)?;
+    cdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || ParetoP1K2::new(t, t0, n0.unwrap_or(1.0), kscale),
+        CRHPFLAT_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, t, t0=None, n0=None, ru=false, mlcp=true, kscale=1.0))]
+fn rvs_pareto_p1k2_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    ru: bool,
+    mlcp: bool,
+    kscale: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = maket0(&t, t0, n0)?;
+    rvs_model_ref(
+        py,
+        n,
+        x,
+        ru,
+        mlcp,
+        || ParetoP1K2::new(t, t0, n0.unwrap_or(1.0), kscale),
+        CRHPFLAT_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, t, kscale=1.0))]
+fn theta_pareto_p1k2_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    kscale: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = 0.0;
+    let n0 = Some(1.0);
+    theta_model_ref(py, n, x, || {
+        ParetoP1K2::new(t, t0, n0.unwrap_or(1.0), kscale)
+    })
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, t, t0=None, n0=None, p=None, waicscores=false, logscores=false, ru=false, ru_nsamples=100000))]
+#[allow(clippy::too_many_arguments)]
+fn ppf_lnorm_p1_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    p: Option<PyReadonlyArray1<'py, f64>>,
+    waicscores: bool,
+    logscores: bool,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0v = maket0(&t, t0, n0)?;
+    let p = match p {
+        Some(v) => v.as_slice()?.to_vec(),
+        None => (1..10).map(|i| i as f64 * 0.1).collect(),
+    };
+    let t0 = t0v;
+    let out = ppf_model_ref(
+        py,
+        x,
+        p,
+        waicscores,
+        logscores,
+        ru,
+        ru_nsamples,
+        || LnormP1::new(t, t0, n0.unwrap_or(1.0)),
+        RHP_DMGS_CPMETHOD,
+    )?;
+    let (raw, _req, model, d) = out;
+    let mean_t = model.mean_t();
+    let r = decenter_fit(&raw, mean_t);
+    // Rebuild using the decentered parameter values while retaining the arrays
+    // already produced by the shared dictionary helper.
+    put_arr(py, &d, "ml_params", r.ml_params)?;
+    put_arr(py, &d, "cp_params", r.cp_params)?;
+    Ok(d)
+}
+#[pyfunction]
+#[pyo3(signature = (x, t, t0=None, n0=None, y=None, ru=false, ru_nsamples=1000))]
+#[allow(clippy::too_many_arguments)]
+fn pdf_lnorm_p1_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = maket0(&t, t0, n0)?;
+    pdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || LnormP1::new(t, t0, n0.unwrap_or(1.0)),
+        RHP_DMGS_CPMETHOD,
+    )
+    .map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, t, t0=None, n0=None, y=None, ru=false, ru_nsamples=1000))]
+#[allow(clippy::too_many_arguments)]
+fn cdf_lnorm_p1_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = maket0(&t, t0, n0)?;
+    cdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || LnormP1::new(t, t0, n0.unwrap_or(1.0)),
+        RHP_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, t, t0=None, n0=None, ru=false, mlcp=true))]
+fn rvs_lnorm_p1_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    ru: bool,
+    mlcp: bool,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = maket0(&t, t0, n0)?;
+    rvs_model_ref(
+        py,
+        n,
+        x,
+        ru,
+        mlcp,
+        || LnormP1::new(t, t0, n0.unwrap_or(1.0)),
+        RHP_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, t))]
+fn theta_lnorm_p1_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = 0.0;
+    let n0 = Some(1.0);
+    theta_model_ref(py, n, x, || LnormP1::new(t, t0, n0.unwrap_or(1.0)))
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, t, t0=None, n0=None, p=None, waicscores=false, logscores=false, ru=false, ru_nsamples=100000))]
+#[allow(clippy::too_many_arguments)]
+fn ppf_logis_p1_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    p: Option<PyReadonlyArray1<'py, f64>>,
+    waicscores: bool,
+    logscores: bool,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0v = maket0(&t, t0, n0)?;
+    let p = match p {
+        Some(v) => v.as_slice()?.to_vec(),
+        None => (1..10).map(|i| i as f64 * 0.1).collect(),
+    };
+    let t0 = t0v;
+    let out = ppf_model_ref(
+        py,
+        x,
+        p,
+        waicscores,
+        logscores,
+        ru,
+        ru_nsamples,
+        || LogisP1::new(t, t0, n0.unwrap_or(1.0)),
+        RHP_DMGS_CPMETHOD,
+    )?;
+    let (raw, _req, model, d) = out;
+    let mean_t = model.mean_t();
+    let r = decenter_fit(&raw, mean_t);
+    // Rebuild using the decentered parameter values while retaining the arrays
+    // already produced by the shared dictionary helper.
+    put_arr(py, &d, "ml_params", r.ml_params)?;
+    put_arr(py, &d, "cp_params", r.cp_params)?;
+    Ok(d)
+}
+#[pyfunction]
+#[pyo3(signature = (x, t, t0=None, n0=None, y=None, ru=false, ru_nsamples=1000))]
+#[allow(clippy::too_many_arguments)]
+fn pdf_logis_p1_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = maket0(&t, t0, n0)?;
+    pdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || LogisP1::new(t, t0, n0.unwrap_or(1.0)),
+        RHP_DMGS_CPMETHOD,
+    )
+    .map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, t, t0=None, n0=None, y=None, ru=false, ru_nsamples=1000))]
+#[allow(clippy::too_many_arguments)]
+fn cdf_logis_p1_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = maket0(&t, t0, n0)?;
+    cdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || LogisP1::new(t, t0, n0.unwrap_or(1.0)),
+        RHP_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, t, t0=None, n0=None, ru=false, mlcp=true))]
+fn rvs_logis_p1_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    ru: bool,
+    mlcp: bool,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = maket0(&t, t0, n0)?;
+    rvs_model_ref(
+        py,
+        n,
+        x,
+        ru,
+        mlcp,
+        || LogisP1::new(t, t0, n0.unwrap_or(1.0)),
+        RHP_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, t))]
+fn theta_logis_p1_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = 0.0;
+    let n0 = Some(1.0);
+    theta_model_ref(py, n, x, || LogisP1::new(t, t0, n0.unwrap_or(1.0)))
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, t, t0=None, n0=None, p=None, waicscores=false, logscores=false, ru=false, ru_nsamples=100000))]
+#[allow(clippy::too_many_arguments)]
+fn ppf_cauchy_p1_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    p: Option<PyReadonlyArray1<'py, f64>>,
+    waicscores: bool,
+    logscores: bool,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0v = maket0(&t, t0, n0)?;
+    let p = match p {
+        Some(v) => v.as_slice()?.to_vec(),
+        None => (1..10).map(|i| i as f64 * 0.1).collect(),
+    };
+    let t0 = t0v;
+    let out = ppf_model_ref(
+        py,
+        x,
+        p,
+        waicscores,
+        logscores,
+        ru,
+        ru_nsamples,
+        || CauchyP1::new(t, t0, n0.unwrap_or(1.0)),
+        RHP_DMGS_CPMETHOD,
+    )?;
+    let (raw, _req, model, d) = out;
+    let mean_t = model.mean_t();
+    let r = decenter_fit(&raw, mean_t);
+    // Rebuild using the decentered parameter values while retaining the arrays
+    // already produced by the shared dictionary helper.
+    put_arr(py, &d, "ml_params", r.ml_params)?;
+    put_arr(py, &d, "cp_params", r.cp_params)?;
+    Ok(d)
+}
+#[pyfunction]
+#[pyo3(signature = (x, t, t0=None, n0=None, y=None, ru=false, ru_nsamples=1000))]
+#[allow(clippy::too_many_arguments)]
+fn pdf_cauchy_p1_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = maket0(&t, t0, n0)?;
+    pdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || CauchyP1::new(t, t0, n0.unwrap_or(1.0)),
+        RHP_DMGS_CPMETHOD,
+    )
+    .map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, t, t0=None, n0=None, y=None, ru=false, ru_nsamples=1000))]
+#[allow(clippy::too_many_arguments)]
+fn cdf_cauchy_p1_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = maket0(&t, t0, n0)?;
+    cdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || CauchyP1::new(t, t0, n0.unwrap_or(1.0)),
+        RHP_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, t, t0=None, n0=None, ru=false, mlcp=true))]
+fn rvs_cauchy_p1_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    ru: bool,
+    mlcp: bool,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = maket0(&t, t0, n0)?;
+    rvs_model_ref(
+        py,
+        n,
+        x,
+        ru,
+        mlcp,
+        || CauchyP1::new(t, t0, n0.unwrap_or(1.0)),
+        RHP_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, t))]
+fn theta_cauchy_p1_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = 0.0;
+    let n0 = Some(1.0);
+    theta_model_ref(py, n, x, || CauchyP1::new(t, t0, n0.unwrap_or(1.0)))
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, t, t0=None, n0=None, p=None, waicscores=false, logscores=false, ru=false, ru_nsamples=100000))]
+#[allow(clippy::too_many_arguments)]
+fn ppf_gumbel_p1_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    p: Option<PyReadonlyArray1<'py, f64>>,
+    waicscores: bool,
+    logscores: bool,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0v = maket0(&t, t0, n0)?;
+    let p = match p {
+        Some(v) => v.as_slice()?.to_vec(),
+        None => (1..10).map(|i| i as f64 * 0.1).collect(),
+    };
+    let t0 = t0v;
+    let out = ppf_model_ref(
+        py,
+        x,
+        p,
+        waicscores,
+        logscores,
+        ru,
+        ru_nsamples,
+        || GumbelP1::new(t, t0, n0.unwrap_or(1.0)),
+        RHP_DMGS_CPMETHOD,
+    )?;
+    let (raw, _req, model, d) = out;
+    let mean_t = model.mean_t();
+    let r = decenter_fit(&raw, mean_t);
+    // Rebuild using the decentered parameter values while retaining the arrays
+    // already produced by the shared dictionary helper.
+    put_arr(py, &d, "ml_params", r.ml_params)?;
+    put_arr(py, &d, "cp_params", r.cp_params)?;
+    Ok(d)
+}
+#[pyfunction]
+#[pyo3(signature = (x, t, t0=None, n0=None, y=None, ru=false, ru_nsamples=1000))]
+#[allow(clippy::too_many_arguments)]
+fn pdf_gumbel_p1_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = maket0(&t, t0, n0)?;
+    pdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || GumbelP1::new(t, t0, n0.unwrap_or(1.0)),
+        RHP_DMGS_CPMETHOD,
+    )
+    .map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, t, t0=None, n0=None, y=None, ru=false, ru_nsamples=1000))]
+#[allow(clippy::too_many_arguments)]
+fn cdf_gumbel_p1_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = maket0(&t, t0, n0)?;
+    cdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || GumbelP1::new(t, t0, n0.unwrap_or(1.0)),
+        RHP_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, t, t0=None, n0=None, ru=false, mlcp=true))]
+fn rvs_gumbel_p1_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    ru: bool,
+    mlcp: bool,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = maket0(&t, t0, n0)?;
+    rvs_model_ref(
+        py,
+        n,
+        x,
+        ru,
+        mlcp,
+        || GumbelP1::new(t, t0, n0.unwrap_or(1.0)),
+        RHP_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, t))]
+fn theta_gumbel_p1_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = 0.0;
+    let n0 = Some(1.0);
+    theta_model_ref(py, n, x, || GumbelP1::new(t, t0, n0.unwrap_or(1.0)))
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, t, t0=None, n0=None, p=None, waicscores=false, logscores=false, ru=false, ru_nsamples=100000, kloc=0.0))]
+#[allow(clippy::too_many_arguments)]
+fn ppf_frechet_p2k1_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    p: Option<PyReadonlyArray1<'py, f64>>,
+    waicscores: bool,
+    logscores: bool,
+    ru: bool,
+    ru_nsamples: usize,
+    kloc: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0v = maket0(&t, t0, n0)?;
+    let p = match p {
+        Some(v) => v.as_slice()?.to_vec(),
+        None => (1..10).map(|i| i as f64 * 0.1).collect(),
+    };
+    let t0 = t0v;
+    let out = ppf_model_ref(
+        py,
+        x,
+        p,
+        waicscores,
+        logscores,
+        ru,
+        ru_nsamples,
+        || FrechetP2K1::new(t, t0, n0.unwrap_or(1.0), kloc),
+        CRHPFLAT_DMGS_CPMETHOD,
+    )?;
+    let (raw, _req, model, d) = out;
+    let mean_t = model.mean_t();
+    let r = decenter_fit(&raw, mean_t);
+    // Rebuild using the decentered parameter values while retaining the arrays
+    // already produced by the shared dictionary helper.
+    put_arr(py, &d, "ml_params", r.ml_params)?;
+    put_arr(py, &d, "cp_params", r.cp_params)?;
+    Ok(d)
+}
+#[pyfunction]
+#[pyo3(signature = (x, t, t0=None, n0=None, y=None, ru=false, ru_nsamples=1000, kloc=0.0))]
+#[allow(clippy::too_many_arguments)]
+fn pdf_frechet_p2k1_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+    kloc: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = maket0(&t, t0, n0)?;
+    pdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || FrechetP2K1::new(t, t0, n0.unwrap_or(1.0), kloc),
+        CRHPFLAT_DMGS_CPMETHOD,
+    )
+    .map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, t, t0=None, n0=None, y=None, ru=false, ru_nsamples=1000, kloc=0.0))]
+#[allow(clippy::too_many_arguments)]
+fn cdf_frechet_p2k1_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+    kloc: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = maket0(&t, t0, n0)?;
+    cdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || FrechetP2K1::new(t, t0, n0.unwrap_or(1.0), kloc),
+        CRHPFLAT_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, t, t0=None, n0=None, ru=false, mlcp=true, kloc=0.0))]
+fn rvs_frechet_p2k1_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    ru: bool,
+    mlcp: bool,
+    kloc: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = maket0(&t, t0, n0)?;
+    rvs_model_ref(
+        py,
+        n,
+        x,
+        ru,
+        mlcp,
+        || FrechetP2K1::new(t, t0, n0.unwrap_or(1.0), kloc),
+        CRHPFLAT_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, t, kloc=0.0))]
+fn theta_frechet_p2k1_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    kloc: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = 0.0;
+    let n0 = Some(1.0);
+    theta_model_ref(py, n, x, || {
+        FrechetP2K1::new(t, t0, n0.unwrap_or(1.0), kloc)
+    })
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, t, t0=None, n0=None, p=None, waicscores=false, logscores=false, ru=false, ru_nsamples=100000))]
+#[allow(clippy::too_many_arguments)]
+fn ppf_weibull_p2_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    p: Option<PyReadonlyArray1<'py, f64>>,
+    waicscores: bool,
+    logscores: bool,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0v = maket0(&t, t0, n0)?;
+    let p = match p {
+        Some(v) => v.as_slice()?.to_vec(),
+        None => (1..10).map(|i| i as f64 * 0.1).collect(),
+    };
+    let t0 = t0v;
+    let out = ppf_model_ref(
+        py,
+        x,
+        p,
+        waicscores,
+        logscores,
+        ru,
+        ru_nsamples,
+        || WeibullP2::new(t, t0, n0.unwrap_or(1.0)),
+        CRHPFLAT_DMGS_CPMETHOD,
+    )?;
+    let (raw, _req, model, d) = out;
+    let mean_t = model.mean_t();
+    let r = decenter_fit(&raw, mean_t);
+    // Rebuild using the decentered parameter values while retaining the arrays
+    // already produced by the shared dictionary helper.
+    put_arr(py, &d, "ml_params", r.ml_params)?;
+    put_arr(py, &d, "cp_params", r.cp_params)?;
+    Ok(d)
+}
+#[pyfunction]
+#[pyo3(signature = (x, t, t0=None, n0=None, y=None, ru=false, ru_nsamples=1000))]
+#[allow(clippy::too_many_arguments)]
+fn pdf_weibull_p2_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = maket0(&t, t0, n0)?;
+    pdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || WeibullP2::new(t, t0, n0.unwrap_or(1.0)),
+        CRHPFLAT_DMGS_CPMETHOD,
+    )
+    .map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, t, t0=None, n0=None, y=None, ru=false, ru_nsamples=1000))]
+#[allow(clippy::too_many_arguments)]
+fn cdf_weibull_p2_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = maket0(&t, t0, n0)?;
+    cdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || WeibullP2::new(t, t0, n0.unwrap_or(1.0)),
+        CRHPFLAT_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, t, t0=None, n0=None, ru=false, mlcp=true))]
+fn rvs_weibull_p2_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    ru: bool,
+    mlcp: bool,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = maket0(&t, t0, n0)?;
+    rvs_model_ref(
+        py,
+        n,
+        x,
+        ru,
+        mlcp,
+        || WeibullP2::new(t, t0, n0.unwrap_or(1.0)),
+        CRHPFLAT_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, t))]
+fn theta_weibull_p2_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = 0.0;
+    let n0 = Some(1.0);
+    theta_model_ref(py, n, x, || WeibullP2::new(t, t0, n0.unwrap_or(1.0)))
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, t, t0=None, n0=None, p=None, waicscores=false, logscores=false, ru=false, ru_nsamples=100000, kshape=0.0))]
+#[allow(clippy::too_many_arguments)]
+fn ppf_gev_p1k3_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    p: Option<PyReadonlyArray1<'py, f64>>,
+    waicscores: bool,
+    logscores: bool,
+    ru: bool,
+    ru_nsamples: usize,
+    kshape: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0v = maket0(&t, t0, n0)?;
+    let p = match p {
+        Some(v) => v.as_slice()?.to_vec(),
+        None => (1..10).map(|i| i as f64 * 0.1).collect(),
+    };
+    let t0 = t0v;
+    let out = ppf_model_ref(
+        py,
+        x,
+        p,
+        waicscores,
+        logscores,
+        ru,
+        ru_nsamples,
+        || GevP1K3::new(t, t0, n0.unwrap_or(1.0), kshape),
+        CRHPFLAT_DMGS_CPMETHOD,
+    )?;
+    let (raw, _req, model, d) = out;
+    let mean_t = model.mean_t();
+    let r = decenter_fit(&raw, mean_t);
+    // Rebuild using the decentered parameter values while retaining the arrays
+    // already produced by the shared dictionary helper.
+    put_arr(py, &d, "ml_params", r.ml_params)?;
+    put_arr(py, &d, "cp_params", r.cp_params)?;
+    Ok(d)
+}
+#[pyfunction]
+#[pyo3(signature = (x, t, t0=None, n0=None, y=None, ru=false, ru_nsamples=1000, kshape=0.0))]
+#[allow(clippy::too_many_arguments)]
+fn pdf_gev_p1k3_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+    kshape: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = maket0(&t, t0, n0)?;
+    pdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || GevP1K3::new(t, t0, n0.unwrap_or(1.0), kshape),
+        CRHPFLAT_DMGS_CPMETHOD,
+    )
+    .map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, t, t0=None, n0=None, y=None, ru=false, ru_nsamples=1000, kshape=0.0))]
+#[allow(clippy::too_many_arguments)]
+fn cdf_gev_p1k3_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+    kshape: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = maket0(&t, t0, n0)?;
+    cdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || GevP1K3::new(t, t0, n0.unwrap_or(1.0), kshape),
+        CRHPFLAT_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, t, t0=None, n0=None, ru=false, mlcp=true, kshape=0.0))]
+fn rvs_gev_p1k3_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    ru: bool,
+    mlcp: bool,
+    kshape: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = maket0(&t, t0, n0)?;
+    rvs_model_ref(
+        py,
+        n,
+        x,
+        ru,
+        mlcp,
+        || GevP1K3::new(t, t0, n0.unwrap_or(1.0), kshape),
+        CRHPFLAT_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, t, kshape=0.0))]
+fn theta_gev_p1k3_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    kshape: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = 0.0;
+    let n0 = Some(1.0);
+    theta_model_ref(py, n, x, || GevP1K3::new(t, t0, n0.unwrap_or(1.0), kshape))
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, t, t0=None, n0=None, p=None, waicscores=false, logscores=false, ru=false, ru_nsamples=100000, kdf=10.0))]
+#[allow(clippy::too_many_arguments)]
+fn ppf_lst_p1k3_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    p: Option<PyReadonlyArray1<'py, f64>>,
+    waicscores: bool,
+    logscores: bool,
+    ru: bool,
+    ru_nsamples: usize,
+    kdf: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0v = maket0(&t, t0, n0)?;
+    let p = match p {
+        Some(v) => v.as_slice()?.to_vec(),
+        None => (1..10).map(|i| i as f64 * 0.1).collect(),
+    };
+    let t0 = t0v;
+    let out = ppf_model_ref(
+        py,
+        x,
+        p,
+        waicscores,
+        logscores,
+        ru,
+        ru_nsamples,
+        || LstP1K3::new(t, t0, n0.unwrap_or(1.0), kdf),
+        RHP_DMGS_CPMETHOD,
+    )?;
+    let (raw, _req, model, d) = out;
+    let mean_t = model.mean_t();
+    let r = decenter_fit(&raw, mean_t);
+    // Rebuild using the decentered parameter values while retaining the arrays
+    // already produced by the shared dictionary helper.
+    put_arr(py, &d, "ml_params", r.ml_params)?;
+    put_arr(py, &d, "cp_params", r.cp_params)?;
+    Ok(d)
+}
+#[pyfunction]
+#[pyo3(signature = (x, t, t0=None, n0=None, y=None, ru=false, ru_nsamples=1000, kdf=10.0))]
+#[allow(clippy::too_many_arguments)]
+fn pdf_lst_p1k3_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+    kdf: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = maket0(&t, t0, n0)?;
+    pdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || LstP1K3::new(t, t0, n0.unwrap_or(1.0), kdf),
+        RHP_DMGS_CPMETHOD,
+    )
+    .map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, t, t0=None, n0=None, y=None, ru=false, ru_nsamples=1000, kdf=10.0))]
+#[allow(clippy::too_many_arguments)]
+fn cdf_lst_p1k3_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+    kdf: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = maket0(&t, t0, n0)?;
+    cdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || LstP1K3::new(t, t0, n0.unwrap_or(1.0), kdf),
+        RHP_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, t, t0=None, n0=None, ru=false, mlcp=true, kdf=10.0))]
+fn rvs_lst_p1k3_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    t0: Option<f64>,
+    n0: Option<f64>,
+    ru: bool,
+    mlcp: bool,
+    kdf: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = maket0(&t, t0, n0)?;
+    rvs_model_ref(
+        py,
+        n,
+        x,
+        ru,
+        mlcp,
+        || LstP1K3::new(t, t0, n0.unwrap_or(1.0), kdf),
+        RHP_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, t, kdf=10.0))]
+fn theta_lst_p1k3_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray1<'py, f64>,
+    kdf: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t = t.as_slice()?.to_vec();
+    let t0 = 0.0;
+    let n0 = Some(1.0);
+    theta_model_ref(py, n, x, || LstP1K3::new(t, t0, n0.unwrap_or(1.0), kdf))
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, t1, t2, t01=None, n01=None, t02=None, n02=None, p=None, waicscores=false, logscores=false, ru=false, ru_nsamples=100000))]
+#[allow(clippy::too_many_arguments)]
+fn ppf_norm_p12_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t1: PyReadonlyArray1<'py, f64>,
+    t2: PyReadonlyArray1<'py, f64>,
+    t01: Option<f64>,
+    n01: Option<f64>,
+    t02: Option<f64>,
+    n02: Option<f64>,
+    p: Option<PyReadonlyArray1<'py, f64>>,
+    waicscores: bool,
+    logscores: bool,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t1 = t1.as_slice()?.to_vec();
+    let t2 = t2.as_slice()?.to_vec();
+    let t01v = maket0(&t1, t01, n01)?;
+    let t02v = maket0(&t2, t02, n02)?;
+    let p = match p {
+        Some(v) => v.as_slice()?.to_vec(),
+        None => (1..10).map(|i| i as f64 * 0.1).collect(),
+    };
+    let out = ppf_model_ref(
+        py,
+        x,
+        p,
+        waicscores,
+        logscores,
+        ru,
+        ru_nsamples,
+        || NormalP12::new(t1, t2, t01v, t02v, n01.unwrap_or(1.0), n02.unwrap_or(1.0)),
+        RHP_DMGS_CPMETHOD,
+    )?;
+    let (raw, _req, model, d) = out;
+    let r = decenter_fit_pairs(&raw, &[(0, 1, model.mean_t1()), (2, 3, model.mean_t2())]);
+    put_arr(py, &d, "ml_params", r.ml_params)?;
+    put_arr(py, &d, "cp_params", r.cp_params)?;
+    Ok(d)
+}
+#[pyfunction]
+#[pyo3(signature = (x, t1, t2, t01=None, n01=None, t02=None, n02=None, y=None, ru=false, ru_nsamples=1000))]
+#[allow(clippy::too_many_arguments)]
+fn pdf_norm_p12_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t1: PyReadonlyArray1<'py, f64>,
+    t2: PyReadonlyArray1<'py, f64>,
+    t01: Option<f64>,
+    n01: Option<f64>,
+    t02: Option<f64>,
+    n02: Option<f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t1 = t1.as_slice()?.to_vec();
+    let t2 = t2.as_slice()?.to_vec();
+    let t01v = maket0(&t1, t01, n01)?;
+    let t02v = maket0(&t2, t02, n02)?;
+    pdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || NormalP12::new(t1, t2, t01v, t02v, n01.unwrap_or(1.0), n02.unwrap_or(1.0)),
+        RHP_DMGS_CPMETHOD,
+    )
+    .map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, t1, t2, t01=None, n01=None, t02=None, n02=None, y=None, ru=false, ru_nsamples=1000))]
+#[allow(clippy::too_many_arguments)]
+fn cdf_norm_p12_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t1: PyReadonlyArray1<'py, f64>,
+    t2: PyReadonlyArray1<'py, f64>,
+    t01: Option<f64>,
+    n01: Option<f64>,
+    t02: Option<f64>,
+    n02: Option<f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t1 = t1.as_slice()?.to_vec();
+    let t2 = t2.as_slice()?.to_vec();
+    let t01v = maket0(&t1, t01, n01)?;
+    let t02v = maket0(&t2, t02, n02)?;
+    cdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || NormalP12::new(t1, t2, t01v, t02v, n01.unwrap_or(1.0), n02.unwrap_or(1.0)),
+        RHP_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, t1, t2, t01=None, n01=None, t02=None, n02=None, ru=false, mlcp=true))]
+#[allow(clippy::too_many_arguments)]
+fn rvs_norm_p12_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    t1: PyReadonlyArray1<'py, f64>,
+    t2: PyReadonlyArray1<'py, f64>,
+    t01: Option<f64>,
+    n01: Option<f64>,
+    t02: Option<f64>,
+    n02: Option<f64>,
+    ru: bool,
+    mlcp: bool,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t1 = t1.as_slice()?.to_vec();
+    let t2 = t2.as_slice()?.to_vec();
+    let t01v = maket0(&t1, t01, n01)?;
+    let t02v = maket0(&t2, t02, n02)?;
+    rvs_model_ref(
+        py,
+        n,
+        x,
+        ru,
+        mlcp,
+        || NormalP12::new(t1, t2, t01v, t02v, n01.unwrap_or(1.0), n02.unwrap_or(1.0)),
+        RHP_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, t1, t2))]
+#[allow(clippy::too_many_arguments)]
+fn theta_norm_p12_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    t1: PyReadonlyArray1<'py, f64>,
+    t2: PyReadonlyArray1<'py, f64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t1 = t1.as_slice()?.to_vec();
+    let t2 = t2.as_slice()?.to_vec();
+    theta_model_ref(py, n, x, || NormalP12::new(t1, t2, 0.0, 0.0, 1.0, 1.0))
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, t1, t2, t3, t01=None, n01=None, t02=None, n02=None, t03=None, n03=None, p=None, waicscores=false, logscores=false, ru=false, ru_nsamples=100000))]
+#[allow(clippy::too_many_arguments)]
+fn ppf_gev_p123_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t1: PyReadonlyArray1<'py, f64>,
+    t2: PyReadonlyArray1<'py, f64>,
+    t3: PyReadonlyArray1<'py, f64>,
+    t01: Option<f64>,
+    n01: Option<f64>,
+    t02: Option<f64>,
+    n02: Option<f64>,
+    t03: Option<f64>,
+    n03: Option<f64>,
+    p: Option<PyReadonlyArray1<'py, f64>>,
+    waicscores: bool,
+    logscores: bool,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t1 = t1.as_slice()?.to_vec();
+    let t2 = t2.as_slice()?.to_vec();
+    let t3 = t3.as_slice()?.to_vec();
+    let t01v = maket0(&t1, t01, n01)?;
+    let t02v = maket0(&t2, t02, n02)?;
+    let t03v = maket0(&t3, t03, n03)?;
+    let p = match p {
+        Some(v) => v.as_slice()?.to_vec(),
+        None => (1..10).map(|i| i as f64 * 0.1).collect(),
+    };
+    let out = ppf_model_ref(
+        py,
+        x,
+        p,
+        waicscores,
+        logscores,
+        ru,
+        ru_nsamples,
+        || {
+            GenExtremeP123::new(
+                t1,
+                t2,
+                t3,
+                t01v,
+                t02v,
+                t03v,
+                n01.unwrap_or(1.0),
+                n02.unwrap_or(1.0),
+                n03.unwrap_or(1.0),
+            )
+        },
+        CRHPFLAT_DMGS_CPMETHOD,
+    )?;
+    let (raw, _req, model, d) = out;
+    let r = decenter_fit_pairs(
+        &raw,
+        &[
+            (0, 1, model.mean_t1()),
+            (2, 3, model.mean_t2()),
+            (4, 5, model.mean_t3()),
+        ],
+    );
+    put_arr(py, &d, "ml_params", r.ml_params)?;
+    put_arr(py, &d, "cp_params", r.cp_params)?;
+    Ok(d)
+}
+#[pyfunction]
+#[pyo3(signature = (x, t1, t2, t3, t01=None, n01=None, t02=None, n02=None, t03=None, n03=None, y=None, ru=false, ru_nsamples=1000))]
+#[allow(clippy::too_many_arguments)]
+fn pdf_gev_p123_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t1: PyReadonlyArray1<'py, f64>,
+    t2: PyReadonlyArray1<'py, f64>,
+    t3: PyReadonlyArray1<'py, f64>,
+    t01: Option<f64>,
+    n01: Option<f64>,
+    t02: Option<f64>,
+    n02: Option<f64>,
+    t03: Option<f64>,
+    n03: Option<f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t1 = t1.as_slice()?.to_vec();
+    let t2 = t2.as_slice()?.to_vec();
+    let t3 = t3.as_slice()?.to_vec();
+    let t01v = maket0(&t1, t01, n01)?;
+    let t02v = maket0(&t2, t02, n02)?;
+    let t03v = maket0(&t3, t03, n03)?;
+    pdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || {
+            GenExtremeP123::new(
+                t1,
+                t2,
+                t3,
+                t01v,
+                t02v,
+                t03v,
+                n01.unwrap_or(1.0),
+                n02.unwrap_or(1.0),
+                n03.unwrap_or(1.0),
+            )
+        },
+        CRHPFLAT_DMGS_CPMETHOD,
+    )
+    .map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, t1, t2, t3, t01=None, n01=None, t02=None, n02=None, t03=None, n03=None, y=None, ru=false, ru_nsamples=1000))]
+#[allow(clippy::too_many_arguments)]
+fn cdf_gev_p123_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t1: PyReadonlyArray1<'py, f64>,
+    t2: PyReadonlyArray1<'py, f64>,
+    t3: PyReadonlyArray1<'py, f64>,
+    t01: Option<f64>,
+    n01: Option<f64>,
+    t02: Option<f64>,
+    n02: Option<f64>,
+    t03: Option<f64>,
+    n03: Option<f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t1 = t1.as_slice()?.to_vec();
+    let t2 = t2.as_slice()?.to_vec();
+    let t3 = t3.as_slice()?.to_vec();
+    let t01v = maket0(&t1, t01, n01)?;
+    let t02v = maket0(&t2, t02, n02)?;
+    let t03v = maket0(&t3, t03, n03)?;
+    cdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || {
+            GenExtremeP123::new(
+                t1,
+                t2,
+                t3,
+                t01v,
+                t02v,
+                t03v,
+                n01.unwrap_or(1.0),
+                n02.unwrap_or(1.0),
+                n03.unwrap_or(1.0),
+            )
+        },
+        CRHPFLAT_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, t1, t2, t3, t01=None, n01=None, t02=None, n02=None, t03=None, n03=None, ru=false, mlcp=true))]
+#[allow(clippy::too_many_arguments)]
+fn rvs_gev_p123_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    t1: PyReadonlyArray1<'py, f64>,
+    t2: PyReadonlyArray1<'py, f64>,
+    t3: PyReadonlyArray1<'py, f64>,
+    t01: Option<f64>,
+    n01: Option<f64>,
+    t02: Option<f64>,
+    n02: Option<f64>,
+    t03: Option<f64>,
+    n03: Option<f64>,
+    ru: bool,
+    mlcp: bool,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t1 = t1.as_slice()?.to_vec();
+    let t2 = t2.as_slice()?.to_vec();
+    let t3 = t3.as_slice()?.to_vec();
+    let t01v = maket0(&t1, t01, n01)?;
+    let t02v = maket0(&t2, t02, n02)?;
+    let t03v = maket0(&t3, t03, n03)?;
+    rvs_model_ref(
+        py,
+        n,
+        x,
+        ru,
+        mlcp,
+        || {
+            GenExtremeP123::new(
+                t1,
+                t2,
+                t3,
+                t01v,
+                t02v,
+                t03v,
+                n01.unwrap_or(1.0),
+                n02.unwrap_or(1.0),
+                n03.unwrap_or(1.0),
+            )
+        },
+        CRHPFLAT_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, t1, t2, t3))]
+#[allow(clippy::too_many_arguments)]
+fn theta_gev_p123_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    t1: PyReadonlyArray1<'py, f64>,
+    t2: PyReadonlyArray1<'py, f64>,
+    t3: PyReadonlyArray1<'py, f64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let t1 = t1.as_slice()?.to_vec();
+    let t2 = t2.as_slice()?.to_vec();
+    let t3 = t3.as_slice()?.to_vec();
+    theta_model_ref(py, n, x, || {
+        GenExtremeP123::new(t1, t2, t3, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0)
+    })
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, t, t0=None, n0=None, p=None, waicscores=false, logscores=false, ru=false, ru_nsamples=100000))]
+#[allow(clippy::too_many_arguments)]
+fn ppf_gev_p1n_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray2<'py, f64>,
+    t0: Option<PyReadonlyArray1<'py, f64>>,
+    n0: Option<PyReadonlyArray1<'py, f64>>,
+    p: Option<PyReadonlyArray1<'py, f64>>,
+    waicscores: bool,
+    logscores: bool,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let cols = predictor_columns(t);
+    let t0v = t0
+        .map(|v| v.as_slice().map(|z| z.to_vec()))
+        .transpose()?
+        .unwrap_or_default();
+    let n0v_in = n0
+        .map(|v| v.as_slice().map(|z| z.to_vec()))
+        .transpose()?
+        .unwrap_or_default();
+    let mut points = Vec::new();
+    let mut indexes = Vec::new();
+    for (j, col) in cols.iter().enumerate() {
+        let nv = n0v_in.get(j).copied();
+        points.push(maket0(col, t0v.get(j).copied(), nv)?);
+        indexes.push(nv.unwrap_or(1.0));
+    }
+    let p = match p {
+        Some(v) => v.as_slice()?.to_vec(),
+        None => (1..10).map(|i| i as f64 * 0.1).collect(),
+    };
+    let out = ppf_model_ref(
+        py,
+        x,
+        p,
+        waicscores,
+        logscores,
+        ru,
+        ru_nsamples,
+        || GenExtremeP1N::new(cols, points, indexes),
+        CRHPFLAT_DMGS_CPMETHOD,
+    )?;
+    let (raw, _req, model, d) = out;
+    let pairs: Vec<_> = (0..model.nt())
+        .map(|j| (0, j + 1, model.mean_t(j)))
+        .collect();
+    let r = decenter_fit_pairs(&raw, &pairs);
+    put_arr(py, &d, "ml_params", r.ml_params)?;
+    put_arr(py, &d, "cp_params", r.cp_params)?;
+    Ok(d)
+}
+#[pyfunction]
+#[pyo3(signature = (x, t, y=None, ru=false, ru_nsamples=1000))]
+fn pdf_gev_p1n_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray2<'py, f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let cols = predictor_columns(t);
+    let nt = cols.len();
+    pdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || GenExtremeP1N::new(cols, vec![0.0; nt], vec![1.0; nt]),
+        CRHPFLAT_DMGS_CPMETHOD,
+    )
+    .map(|out| out.3)
+}
+#[pyfunction]
+#[pyo3(signature = (x, t, y=None, ru=false, ru_nsamples=1000))]
+fn cdf_gev_p1n_ref<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray2<'py, f64>,
+    y: Option<PyReadonlyArray1<'py, f64>>,
+    ru: bool,
+    ru_nsamples: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let cols = predictor_columns(t);
+    let nt = cols.len();
+    cdf_model_ref(
+        py,
+        x,
+        y,
+        ru,
+        ru_nsamples,
+        || GenExtremeP1N::new(cols, vec![0.0; nt], vec![1.0; nt]),
+        CRHPFLAT_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, t, ru=false, mlcp=true))]
+fn rvs_gev_p1n_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray2<'py, f64>,
+    ru: bool,
+    mlcp: bool,
+) -> PyResult<Bound<'py, PyDict>> {
+    let cols = predictor_columns(t);
+    let nt = cols.len();
+    rvs_model_ref(
+        py,
+        n,
+        x,
+        ru,
+        mlcp,
+        || GenExtremeP1N::new(cols, vec![0.0; nt], vec![1.0; nt]),
+        CRHPFLAT_DMGS_CPMETHOD,
+    )
+}
+#[pyfunction]
+#[pyo3(signature = (n, x, t))]
+fn theta_gev_p1n_ref<'py>(
+    py: Python<'py>,
+    n: usize,
+    x: PyReadonlyArray1<'py, f64>,
+    t: PyReadonlyArray2<'py, f64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let cols = predictor_columns(t);
+    let nt = cols.len();
+    theta_model_ref(py, n, x, || {
+        GenExtremeP1N::new(cols, vec![0.0; nt], vec![1.0; nt])
+    })
+}
+
 #[pymodule]
 fn _fitdistcp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // Phase 0 smoke tests.
@@ -3361,6 +6397,141 @@ fn _fitdistcp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(pdf_genextreme_p12_ref, m)?)?;
     m.add_function(wrap_pyfunction!(cdf_genextreme_p12_ref, m)?)?;
     m.add_function(wrap_pyfunction!(rvs_genextreme_p12_ref, m)?)?;
+
+    // R2 generated reference families
+    m.add_function(wrap_pyfunction!(ppf_cauchy_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(pdf_cauchy_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(cdf_cauchy_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(rvs_cauchy_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(theta_cauchy_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(ppf_logis_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(pdf_logis_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(cdf_logis_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(rvs_logis_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(theta_logis_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(ppf_frechet_k1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(pdf_frechet_k1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(cdf_frechet_k1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(rvs_frechet_k1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(theta_frechet_k1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(ppf_halfnorm_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(pdf_halfnorm_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(cdf_halfnorm_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(rvs_halfnorm_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(theta_halfnorm_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(ppf_unif_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(pdf_unif_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(cdf_unif_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(rvs_unif_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(theta_unif_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(ppf_pareto_k2_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(pdf_pareto_k2_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(cdf_pareto_k2_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(rvs_pareto_k2_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(theta_pareto_k2_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(ppf_gnorm_k3_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(pdf_gnorm_k3_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(cdf_gnorm_k3_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(rvs_gnorm_k3_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(theta_gnorm_k3_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(ppf_lst_k3_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(pdf_lst_k3_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(cdf_lst_k3_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(rvs_lst_k3_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(theta_lst_k3_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(ppf_gev_k3_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(pdf_gev_k3_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(cdf_gev_k3_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(rvs_gev_k3_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(theta_gev_k3_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(ppf_invgamma_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(pdf_invgamma_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(cdf_invgamma_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(rvs_invgamma_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(theta_invgamma_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(ppf_invgauss_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(pdf_invgauss_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(cdf_invgauss_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(rvs_invgauss_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(theta_invgauss_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(ppf_norm_dmgs_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(pdf_norm_dmgs_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(cdf_norm_dmgs_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(rvs_norm_dmgs_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(theta_norm_dmgs_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(ppf_lnorm_dmgs_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(pdf_lnorm_dmgs_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(cdf_lnorm_dmgs_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(rvs_lnorm_dmgs_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(theta_lnorm_dmgs_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(ppf_exp_p1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(pdf_exp_p1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(cdf_exp_p1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(rvs_exp_p1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(theta_exp_p1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(ppf_pareto_p1k2_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(pdf_pareto_p1k2_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(cdf_pareto_p1k2_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(rvs_pareto_p1k2_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(theta_pareto_p1k2_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(ppf_lnorm_p1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(pdf_lnorm_p1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(cdf_lnorm_p1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(rvs_lnorm_p1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(theta_lnorm_p1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(ppf_logis_p1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(pdf_logis_p1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(cdf_logis_p1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(rvs_logis_p1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(theta_logis_p1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(ppf_cauchy_p1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(pdf_cauchy_p1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(cdf_cauchy_p1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(rvs_cauchy_p1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(theta_cauchy_p1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(ppf_gumbel_p1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(pdf_gumbel_p1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(cdf_gumbel_p1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(rvs_gumbel_p1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(theta_gumbel_p1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(ppf_frechet_p2k1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(pdf_frechet_p2k1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(cdf_frechet_p2k1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(rvs_frechet_p2k1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(theta_frechet_p2k1_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(ppf_weibull_p2_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(pdf_weibull_p2_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(cdf_weibull_p2_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(rvs_weibull_p2_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(theta_weibull_p2_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(ppf_gev_p1k3_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(pdf_gev_p1k3_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(cdf_gev_p1k3_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(rvs_gev_p1k3_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(theta_gev_p1k3_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(ppf_lst_p1k3_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(pdf_lst_p1k3_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(cdf_lst_p1k3_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(rvs_lst_p1k3_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(theta_lst_p1k3_ref, m)?)?;
+
+    // R2 multi-predictor reference families
+    m.add_function(wrap_pyfunction!(ppf_norm_p12_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(pdf_norm_p12_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(cdf_norm_p12_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(rvs_norm_p12_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(theta_norm_p12_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(ppf_gev_p123_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(pdf_gev_p123_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(cdf_gev_p123_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(rvs_gev_p123_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(theta_gev_p123_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(ppf_gev_p1n_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(pdf_gev_p1n_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(cdf_gev_p1n_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(rvs_gev_p1n_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(theta_gev_p1n_ref, m)?)?;
+
     // reltest
     m.add_function(wrap_pyfunction!(reltest_ref, m)?)?;
 
