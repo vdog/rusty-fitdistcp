@@ -157,24 +157,26 @@ pub(crate) fn exactly_linear_in(t: &[f64], y: &[f64]) -> bool {
     if t.len() != y.len() || t.len() < 2 || !t.iter().chain(y.iter()).all(|v| v.is_finite()) {
         return false;
     }
-    let s_tt = centered_sum_of_squares(t);
-    if s_tt <= 0.0 {
+    let Some(j) = t.iter().position(|&v| v != t[0]) else {
         return false;
-    }
-    let mean_t = sample_mean(t);
-    let mean_y = sample_mean(y);
-    let mut s_ty = 0.0;
-    let mut rss = 0.0;
-    for i in 0..t.len() {
-        s_ty += (t[i] - mean_t) * (y[i] - mean_y);
-    }
-    let slope = s_ty / s_tt;
-    let intercept = mean_y - slope * mean_t;
-    for i in 0..t.len() {
-        let r = y[i] - (intercept + slope * t[i]);
-        rss += r * r;
-    }
-    rss == 0.0
+    };
+    // Compare in exact rational arithmetic. A floating-point least-squares fit
+    // can round a genuinely exact line into a nonzero residual SS, especially
+    // when the predictor mean is not exactly representable.
+    let tr: Vec<num_rational::BigRational> = t
+        .iter()
+        .map(|&v| num_rational::BigRational::from_float(v).unwrap())
+        .collect();
+    let yr: Vec<num_rational::BigRational> = y
+        .iter()
+        .map(|&v| num_rational::BigRational::from_float(v).unwrap())
+        .collect();
+    let slope = (yr[j].clone() - yr[0].clone()) / (tr[j].clone() - tr[0].clone());
+    let intercept = yr[0].clone() - slope.clone() * tr[0].clone();
+    tr.iter().zip(yr.iter()).all(|(ti, yi)| {
+        let expected = intercept.clone() + slope.clone() * ti.clone();
+        yi == &expected
+    })
 }
 
 /// Relative scale floor for the GEV degenerate-fit guard (Issue 2 re-check,
@@ -1095,6 +1097,13 @@ mod analytic_vs_numerical {
     #[test]
     fn centered_sum_of_squares_rejects_exactly_constant_decimal_predictor() {
         assert_eq!(centered_sum_of_squares(&[0.1; 10]), 0.0);
+    }
+
+    #[test]
+    fn exactly_linear_in_uses_exact_arithmetic_for_nonrepresentable_mean() {
+        let t = [0.0, 0.5, 1.5];
+        let y = [1.0, 2.0, 4.0];
+        assert!(exactly_linear_in(&t, &y));
     }
 
     #[test]

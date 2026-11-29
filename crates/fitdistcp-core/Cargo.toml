@@ -22,6 +22,7 @@ statrs = { workspace = true }
 nalgebra = { workspace = true }
 argmin = { workspace = true }
 rayon = { workspace = true }
+num-rational = { workspace = true }
 # W18/A4: `rand`/`rand_distr` drive the `reltest` reliability simulation
 # (fixed-seed Monte Carlo). These are **normal** dependencies (not dev-only)
 # because `reltest` is a public core routine the bindings expose; the fixed-seed
