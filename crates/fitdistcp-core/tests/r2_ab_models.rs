@@ -1,0 +1,283 @@
+use fitdistcp_core::mle::fit;
+use fitdistcp_core::models::{
+    Cauchy, FrechetK1, GevK3, GnormK3, HalfNormal, Logistic, LstK3, ParetoK2, Uniform,
+};
+use fitdistcp_core::{Derivatives, DmgsIntegrator, DmgsModel, PosteriorDensity};
+
+fn assert_close(actual: f64, expected: f64, tol: f64, what: &str) {
+    assert!(
+        (actual - expected).abs() <= tol + 1e-12 * expected.abs(),
+        "{what}: actual={actual:.17e}, expected={expected:.17e}"
+    );
+}
+
+fn check_roundtrip<M: DmgsModel>(model: &M, params: &[f64], probs: &[f64], name: &str) {
+    for &p in probs {
+        let q = model.quantile(p, params);
+        let c = model.cdf(q, params);
+        assert_close(c, p, 2e-10, &format!("{name} cdf(quantile({p}))"));
+        assert!(model.pdf(q, params).is_finite(), "{name} pdf finite");
+    }
+}
+
+#[test]
+fn continuous_family_quantile_roundtrips() {
+    let probs = [0.2, 0.5, 0.8];
+    check_roundtrip(&Cauchy, &[1.5, 2.2], &probs, "cauchy");
+    check_roundtrip(&Logistic, &[0.7, 1.3], &probs, "logis");
+    check_roundtrip(&FrechetK1::new(0.25), &[1.4, 2.0], &probs, "frechet_k1");
+    check_roundtrip(&HalfNormal, &[1.7], &probs, "halfnorm");
+    check_roundtrip(&Uniform, &[-0.5, 3.5], &probs, "unif");
+    check_roundtrip(&ParetoK2::new(0.8), &[2.5], &probs, "pareto_k2");
+    check_roundtrip(&GnormK3::new(3.0), &[0.4, 1.2], &probs, "gnorm_k3");
+    check_roundtrip(&LstK3::new(5.0), &[0.4, 1.2], &probs, "lst_k3");
+    check_roundtrip(&GevK3::new(0.2), &[1.0, 1.5], &probs, "gev_k3");
+}
+
+#[test]
+fn halfnorm_uses_reference_theta_parameterization() {
+    // theta = sqrt(pi/2) corresponds to an underlying standard normal.
+    let theta = (std::f64::consts::PI / 2.0).sqrt();
+    let params = [theta];
+    let x = 1.0;
+    let expected_pdf = 2.0 * (-0.5_f64).exp() / (2.0 * std::f64::consts::PI).sqrt();
+    assert_close(
+        HalfNormal.pdf(x, &params),
+        expected_pdf,
+        1e-14,
+        "halfnorm pdf",
+    );
+    assert_close(
+        HalfNormal.cdf(x, &params),
+        0.682_689_492_137_085_9,
+        5e-11,
+        "halfnorm cdf",
+    );
+    assert_close(
+        HalfNormal.quantile(0.9, &params),
+        1.644_853_626_951_472_2,
+        5e-11,
+        "halfnorm quantile",
+    );
+    assert_close(
+        HalfNormal.mean_derivs(&params).0,
+        1.0 / theta,
+        1e-14,
+        "halfnorm mean",
+    );
+}
+
+#[test]
+fn uniform_endpoint_mle_and_support_are_exact() {
+    let y = [1.2, 2.4, 1.8, 2.1];
+    let ics = Uniform.setics(&y, &[]);
+    assert_eq!(ics, vec![1.2, 2.4]);
+
+    let width: f64 = 1.2;
+    assert_close(
+        Uniform.loglik(&ics, &y),
+        -(y.len() as f64) * width.ln(),
+        1e-14,
+        "uniform endpoint loglik",
+    );
+    assert_close(
+        Uniform.pdf(1.2, &ics),
+        1.0 / width,
+        1e-14,
+        "uniform left endpoint pdf",
+    );
+    assert_close(
+        Uniform.pdf(2.4, &ics),
+        1.0 / width,
+        1e-14,
+        "uniform right endpoint pdf",
+    );
+    assert_eq!(Uniform.pdf(1.2 - 1e-12, &ics), 0.0);
+    assert_eq!(Uniform.pdf(2.4 + 1e-12, &ics), 0.0);
+    assert!(!Uniform.valid_params_for(&[1.2000000001, 2.4], &y));
+    assert!(Uniform.valid_params_for(&[1.2, 2.4], &y));
+
+    assert_close(
+        Uniform.posterior_log_prior(&ics),
+        -width.ln(),
+        1e-14,
+        "uniform posterior prior",
+    );
+    assert_eq!(
+        Uniform.log_prior_slope(&ics),
+        vec![1.0 / width, -1.0 / width]
+    );
+    assert!(Uniform.posterior_is_proper(&y));
+    assert!(!Uniform.posterior_is_proper(&[2.0, 2.0]));
+
+    let fitted = fit(&Uniform, &y, &ics);
+    assert_close(fitted.ml_params[0], 1.2, 1e-8, "uniform fitted min");
+    assert_close(fitted.ml_params[1], 2.4, 1e-8, "uniform fitted max");
+}
+
+#[test]
+fn one_parameter_closed_form_mles_match_reference_forms() {
+    let yh = [0.4, 1.1, 0.8, 1.7, 0.6, 1.3];
+    let hinit = HalfNormal.setics(&yh, &[1.0]);
+    let hf = fit(&HalfNormal, &yh, &hinit);
+    let ss: f64 = yh.iter().map(|v| v * v).sum();
+    let theta_mle = (yh.len() as f64 * std::f64::consts::PI / (2.0 * ss)).sqrt();
+    assert_close(hf.ml_params[0], theta_mle, 1e-7, "halfnorm theta mle");
+
+    let yp = [1.0, 1.4, 2.0, 1.2, 3.0, 1.1];
+    let pareto = ParetoK2::new(1.0);
+    let pinit = pareto.setics(&yp, &[1.0]);
+    let pf = fit(&pareto, &yp, &pinit);
+    let shape_mle = yp.len() as f64 / yp.iter().map(|v| v.ln()).sum::<f64>();
+    assert_close(pf.ml_params[0], shape_mle, 1e-9, "pareto shape mle");
+}
+
+#[test]
+fn fixed_known_parameters_affect_primitives() {
+    let x = 1.3;
+    let p = [0.2, 1.1];
+
+    let f0 = FrechetK1::new(0.0).pdf(x, &[1.2, 2.0]);
+    let f1 = FrechetK1::new(0.5).pdf(x, &[1.2, 2.0]);
+    assert_ne!(f0, f1, "frechet fixed location must affect density");
+    assert_eq!(FrechetK1::new(2.0).cdf(1.0, &[1.2, 2.0]), 0.0);
+
+    let g2 = GnormK3::new(2.0).pdf(x, &p);
+    let g4 = GnormK3::new(4.0).pdf(x, &p);
+    assert_ne!(g2, g4, "gnorm known beta must affect density");
+
+    let t5 = LstK3::new(5.0).pdf(x, &p);
+    let t30 = LstK3::new(30.0).pdf(x, &p);
+    assert_ne!(t5, t30, "lst known df must affect density");
+
+    let e0 = GevK3::new(0.0).pdf(x, &p);
+    let epos = GevK3::new(0.3).pdf(x, &p);
+    assert_ne!(e0, epos, "gev fixed shape must affect density");
+
+    assert!(GnormK3::new(2.0).dmgs_supported());
+    assert!(!GnormK3::new(1.0).dmgs_supported());
+    assert!(GevK3::new(-1.0).revert2ml());
+    assert!(!GevK3::new(-0.999).revert2ml());
+
+    let pa1 = ParetoK2::new(1.0).pdf(1.5, &[2.0]);
+    let pa2 = ParetoK2::new(0.5).pdf(1.5, &[2.0]);
+    assert_ne!(pa1, pa2, "pareto known scale must affect density");
+}
+
+#[test]
+fn right_haar_prior_slopes_match_reference() {
+    assert_eq!(Cauchy.log_prior_slope(&[0.0, 2.0]), vec![0.0, -0.5]);
+    assert_eq!(Logistic.log_prior_slope(&[0.0, 2.0]), vec![0.0, -0.5]);
+    assert_eq!(
+        GnormK3::new(3.0).log_prior_slope(&[0.0, 2.0]),
+        vec![0.0, -0.5]
+    );
+    assert_eq!(
+        LstK3::new(5.0).log_prior_slope(&[0.0, 2.0]),
+        vec![0.0, -0.5]
+    );
+    assert_eq!(
+        GevK3::new(0.1).log_prior_slope(&[0.0, 2.0]),
+        vec![0.0, -0.5]
+    );
+    assert_eq!(
+        FrechetK1::new(0.0).log_prior_slope(&[2.0, 4.0]),
+        vec![-0.5, -0.25]
+    );
+    assert_eq!(HalfNormal.log_prior_slope(&[2.0]), vec![-0.5]);
+    assert_eq!(ParetoK2::new(1.0).log_prior_slope(&[2.0]), vec![-0.5]);
+
+    assert_eq!(Cauchy.positive_parameter_indexes(), vec![1]);
+    assert_eq!(FrechetK1::new(0.0).positive_parameter_indexes(), vec![0, 1]);
+    assert_eq!(HalfNormal.positive_parameter_indexes(), vec![0]);
+    assert!(Uniform.positive_parameter_indexes().is_empty());
+}
+
+#[test]
+fn symmetric_location_family_means_are_exact() {
+    for (name, mean) in [
+        ("logis", Logistic.mean_derivs(&[0.7, 1.3]).0),
+        ("gnorm", GnormK3::new(4.0).mean_derivs(&[0.7, 1.3]).0),
+        ("lst", LstK3::new(5.0).mean_derivs(&[0.7, 1.3]).0),
+    ] {
+        assert_close(mean, 0.7, 1e-14, name);
+    }
+    assert!(Cauchy.mean_derivs(&[0.7, 1.3]).0.is_infinite());
+}
+
+#[test]
+fn mle_smoke_fits_are_finite_and_valid() {
+    let y = [
+        9.13, 11.42, 8.77, 10.55, 12.31, 9.88, 7.94, 10.02, 11.77, 9.41, 10.93, 8.21,
+    ];
+    let check2 = |name: &str, fit: fitdistcp_core::MleFit| {
+        assert!(fit.loglik.is_finite(), "{name} loglik finite");
+        assert_eq!(fit.ml_params.len(), 2, "{name} fitted dimension");
+        assert!(fit.ml_params[1] > 0.0, "{name} positive scale");
+    };
+    check2("cauchy", fit(&Cauchy, &y, &Cauchy.setics(&y, &[10.0, 2.0])));
+    check2(
+        "logis",
+        fit(&Logistic, &y, &Logistic.setics(&y, &[10.0, 2.0])),
+    );
+    check2(
+        "gnorm_k3",
+        fit(
+            &GnormK3::new(3.0),
+            &y,
+            &GnormK3::new(3.0).setics(&y, &[10.0, 2.0]),
+        ),
+    );
+    check2(
+        "lst_k3",
+        fit(
+            &LstK3::new(5.0),
+            &y,
+            &LstK3::new(5.0).setics(&y, &[10.0, 2.0]),
+        ),
+    );
+    check2(
+        "gev_k3",
+        fit(
+            &GevK3::new(0.1),
+            &y,
+            &GevK3::new(0.1).setics(&y, &[10.0, 2.0]),
+        ),
+    );
+
+    let yf = [1.2, 2.4, 1.8, 3.1, 2.0, 1.5, 2.8, 1.7];
+    let fr = FrechetK1::new(0.5);
+    let ff = fit(&fr, &yf, &fr.setics(&yf, &[1.0, 1.0]));
+    assert!(ff.loglik.is_finite(), "frechet loglik finite");
+    assert!(
+        ff.ml_params.iter().all(|v| *v > 0.0),
+        "frechet positive params"
+    );
+}
+
+#[test]
+fn dmgs_expansion_runs_for_location_scale_representatives() {
+    let y = [
+        9.13, 11.42, 8.77, 10.55, 12.31, 9.88, 7.94, 10.02, 11.77, 9.41, 10.93, 8.21,
+    ];
+    let x = [9.0, 10.0, 11.0];
+    for (name, vals) in [
+        (
+            "cauchy",
+            DmgsIntegrator::new(Cauchy).cp_pdf(&[10.0, 1.5], &y, &x),
+        ),
+        (
+            "logis",
+            DmgsIntegrator::new(Logistic).cp_pdf(&[10.0, 1.5], &y, &x),
+        ),
+        (
+            "lst_k3",
+            DmgsIntegrator::new(LstK3::new(5.0)).cp_pdf(&[10.0, 1.5], &y, &x),
+        ),
+    ] {
+        assert!(
+            vals.iter().all(|v| v.is_finite()),
+            "{name} DMGS pdf should be finite: {vals:?}"
+        );
+    }
+}

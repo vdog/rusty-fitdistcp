@@ -13,8 +13,9 @@ use nalgebra::DMatrix;
 
 use crate::dmgs::{DmgsModel, Integrator};
 use crate::models::{
-    Exponential, Gamma, GammaScale, GenExtreme, GenExtremeP1, GenExtremeP12, GenPareto, Gumbel,
-    LogNormal, Normal, NormalP1, Weibull,
+    Cauchy, Exponential, FrechetK1, Gamma, GammaScale, GenExtreme, GenExtremeP1, GenExtremeP12,
+    GenPareto, GevK3, GnormK3, Gumbel, HalfNormal, LogNormal, Logistic, LstK3, Normal, NormalP1,
+    ParetoK2, Uniform, Weibull,
 };
 
 /// xorshift64* generator, chosen so posterior sampling adds no crate dependency.
@@ -275,6 +276,73 @@ impl PosteriorDensity for Exponential {
     }
     fn positive_parameter_indexes(&self) -> Vec<usize> {
         vec![0]
+    }
+}
+
+// --- R2 group A/B posterior targets -----------------------------------------
+
+macro_rules! posterior_scale2 {
+    ($ty:ty) => {
+        impl PosteriorDensity for $ty {
+            fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+                scale2_prior(params)
+            }
+            fn positive_parameter_indexes(&self) -> Vec<usize> {
+                vec![1]
+            }
+        }
+    };
+}
+
+posterior_scale2!(Cauchy);
+posterior_scale2!(Logistic);
+posterior_scale2!(GnormK3);
+posterior_scale2!(LstK3);
+posterior_scale2!(GevK3);
+
+impl PosteriorDensity for FrechetK1 {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        positive_log_prior(params, &[0, 1])
+    }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![0, 1]
+    }
+}
+
+impl PosteriorDensity for HalfNormal {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        positive_log_prior(params, &[0])
+    }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![0]
+    }
+}
+
+impl PosteriorDensity for ParetoK2 {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        positive_log_prior(params, &[0])
+    }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![0]
+    }
+}
+
+impl PosteriorDensity for Uniform {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        if params.len() != 2 || !(params[0] < params[1]) {
+            return f64::NEG_INFINITY;
+        }
+        // Reference uniform calibrating prior pi(min,max) ∝ 1/(max-min).
+        -(params[1] - params[0]).ln()
+    }
+
+    fn posterior_is_proper(&self, y: &[f64]) -> bool {
+        if y.len() < 2 || !y.iter().all(|v| v.is_finite()) {
+            return false;
+        }
+        let min = y.iter().copied().fold(f64::INFINITY, f64::min);
+        let max = y.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        min < max
     }
 }
 

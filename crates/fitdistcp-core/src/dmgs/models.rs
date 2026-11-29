@@ -42,9 +42,11 @@
 //! When the predictor is absent the model degenerates to a constant location.
 
 use crate::dmgs::DmgsModel;
+use crate::models::extended;
 use crate::models::{
-    Exponential, Gamma, GammaScale, GenExtreme, GenExtremeP1, GenExtremeP12, GenPareto, Gumbel,
-    LogNormal, Normal, NormalP1, Weibull,
+    Cauchy, Exponential, FrechetK1, Gamma, GammaScale, GenExtreme, GenExtremeP1, GenExtremeP12,
+    GenPareto, GevK3, GnormK3, Gumbel, HalfNormal, LogNormal, Logistic, LstK3, Normal, NormalP1,
+    ParetoK2, Uniform, Weibull,
 };
 
 /// The standard-normal density `φ(z) = exp(-z²/2)/√(2π)`.
@@ -1574,6 +1576,229 @@ impl DmgsModel for Exponential {
         let r2 = rate * rate;
         let r3 = r2 * rate;
         (1.0 / rate, vec![-1.0 / r2], vec![2.0 / r3])
+    }
+}
+
+// --- R2 group A/B families ---------------------------------------------------
+
+macro_rules! rhp_scale2 {
+    () => {
+        fn log_prior_slope(&self, params: &[f64]) -> Vec<f64> {
+            vec![0.0, -1.0 / params[1]]
+        }
+    };
+}
+
+impl DmgsModel for Cauchy {
+    fn pdf(&self, x: f64, params: &[f64]) -> f64 {
+        extended::cauchy_logpdf(x, params[0], params[1]).exp()
+    }
+    fn cdf(&self, x: f64, params: &[f64]) -> f64 {
+        extended::cauchy_cdf(x, params[0], params[1])
+    }
+    fn quantile(&self, p: f64, params: &[f64]) -> f64 {
+        extended::cauchy_quantile(p, params[0], params[1])
+    }
+    rhp_scale2!();
+
+    /// The Cauchy mean does not exist; the reference reports `Inf` for both
+    /// the ML and CP predictive mean.
+    fn mean_derivs(&self, _params: &[f64]) -> (f64, Vec<f64>, Vec<f64>) {
+        (f64::INFINITY, vec![0.0, 0.0], vec![0.0; 4])
+    }
+}
+
+impl DmgsModel for Logistic {
+    fn pdf(&self, x: f64, params: &[f64]) -> f64 {
+        extended::logis_logpdf(x, params[0], params[1]).exp()
+    }
+    fn cdf(&self, x: f64, params: &[f64]) -> f64 {
+        extended::logis_cdf(x, params[0], params[1])
+    }
+    fn quantile(&self, p: f64, params: &[f64]) -> f64 {
+        extended::logis_quantile(p, params[0], params[1])
+    }
+    rhp_scale2!();
+
+    fn mean_derivs(&self, params: &[f64]) -> (f64, Vec<f64>, Vec<f64>) {
+        extended::location_mean_derivs(params)
+    }
+}
+
+impl DmgsModel for FrechetK1 {
+    fn pdf(&self, x: f64, params: &[f64]) -> f64 {
+        extended::frechet_logpdf(x, self.kloc, params[0], params[1]).exp()
+    }
+    fn cdf(&self, x: f64, params: &[f64]) -> f64 {
+        extended::frechet_cdf(x, self.kloc, params[0], params[1])
+    }
+    fn quantile(&self, p: f64, params: &[f64]) -> f64 {
+        extended::frechet_quantile(p, self.kloc, params[0], params[1])
+    }
+    fn log_prior_slope(&self, params: &[f64]) -> Vec<f64> {
+        // Reference pi(sigma, lambda) proportional to 1/(sigma lambda).
+        vec![-1.0 / params[0], -1.0 / params[1]]
+    }
+
+    fn mean_derivs(&self, params: &[f64]) -> (f64, Vec<f64>, Vec<f64>) {
+        extended::frechet_mean_derivs(params, self.kloc)
+    }
+}
+
+impl DmgsModel for HalfNormal {
+    fn pdf(&self, x: f64, params: &[f64]) -> f64 {
+        extended::halfnorm_logpdf(x, params[0]).exp()
+    }
+    fn cdf(&self, x: f64, params: &[f64]) -> f64 {
+        extended::halfnorm_cdf(x, params[0])
+    }
+    fn quantile(&self, p: f64, params: &[f64]) -> f64 {
+        extended::halfnorm_quantile(p, params[0])
+    }
+    fn log_prior_slope(&self, params: &[f64]) -> Vec<f64> {
+        vec![-1.0 / params[0]]
+    }
+
+    /// Analytic density derivatives (reference `halfnorm_fd`/`halfnorm_fdd`).
+    fn density_first_derivs(&self, params: &[f64], x: f64) -> Vec<f64> {
+        let a = params[0] * params[0] * x * x / std::f64::consts::PI;
+        vec![(2.0 - 4.0 * a) * (-a).exp() / std::f64::consts::PI]
+    }
+    fn density_second_derivs(&self, params: &[f64], x: f64) -> Vec<f64> {
+        let theta = params[0];
+        let a = theta * theta * x * x / std::f64::consts::PI;
+        vec![
+            -theta * x * x * (12.0 - 8.0 * a) * (-a).exp()
+                / (std::f64::consts::PI * std::f64::consts::PI),
+        ]
+    }
+
+    fn mean_derivs(&self, params: &[f64]) -> (f64, Vec<f64>, Vec<f64>) {
+        extended::halfnorm_mean_derivs(params)
+    }
+}
+
+impl DmgsModel for Uniform {
+    fn pdf(&self, x: f64, params: &[f64]) -> f64 {
+        extended::unif_pdf(x, params[0], params[1])
+    }
+    fn cdf(&self, x: f64, params: &[f64]) -> f64 {
+        extended::unif_cdf(x, params[0], params[1])
+    }
+    fn quantile(&self, p: f64, params: &[f64]) -> f64 {
+        extended::unif_quantile(p, params[0], params[1])
+    }
+    fn log_prior_slope(&self, params: &[f64]) -> Vec<f64> {
+        // Reference pi(min,max) proportional to 1/(max-min), so
+        // d log(pi)/dmin = +1/(max-min) and d log(pi)/dmax = -1/(max-min).
+        let w = params[1] - params[0];
+        vec![1.0 / w, -1.0 / w]
+    }
+
+    fn mean_derivs(&self, params: &[f64]) -> (f64, Vec<f64>, Vec<f64>) {
+        extended::uniform_mean_derivs(params)
+    }
+}
+
+impl DmgsModel for ParetoK2 {
+    fn pdf(&self, x: f64, params: &[f64]) -> f64 {
+        extended::pareto_logpdf(x, params[0], self.kscale).exp()
+    }
+    fn cdf(&self, x: f64, params: &[f64]) -> f64 {
+        extended::pareto_cdf(x, params[0], self.kscale)
+    }
+    fn quantile(&self, p: f64, params: &[f64]) -> f64 {
+        extended::pareto_quantile(p, params[0], self.kscale)
+    }
+    fn log_prior_slope(&self, params: &[f64]) -> Vec<f64> {
+        vec![-1.0 / params[0]]
+    }
+
+    /// Analytic density and CDF derivatives in the Pareto shape parameter.
+    fn density_first_derivs(&self, params: &[f64], x: f64) -> Vec<f64> {
+        let f = self.pdf(x, params);
+        if f == 0.0 {
+            return vec![0.0];
+        }
+        vec![f * (1.0 / params[0] + (self.kscale / x).ln())]
+    }
+    fn density_second_derivs(&self, params: &[f64], x: f64) -> Vec<f64> {
+        let f = self.pdf(x, params);
+        if f == 0.0 {
+            return vec![0.0];
+        }
+        let lr = (self.kscale / x).ln();
+        let c = 1.0 / params[0] + lr;
+        vec![f * (c * c - 1.0 / (params[0] * params[0]))]
+    }
+    fn cdf_first_derivs(&self, params: &[f64], x: f64) -> Vec<f64> {
+        if x < self.kscale {
+            return vec![0.0];
+        }
+        let u = (self.kscale / x).powf(params[0]);
+        vec![-u * (self.kscale / x).ln()]
+    }
+    fn cdf_second_derivs(&self, params: &[f64], x: f64) -> Vec<f64> {
+        if x < self.kscale {
+            return vec![0.0];
+        }
+        let lr = (self.kscale / x).ln();
+        vec![-(self.kscale / x).powf(params[0]) * lr * lr]
+    }
+
+    fn mean_derivs(&self, params: &[f64]) -> (f64, Vec<f64>, Vec<f64>) {
+        extended::pareto_mean_derivs(params, self.kscale)
+    }
+}
+
+impl DmgsModel for GnormK3 {
+    fn pdf(&self, x: f64, params: &[f64]) -> f64 {
+        extended::gnorm_logpdf(x, params[0], params[1], self.kbeta).exp()
+    }
+    fn cdf(&self, x: f64, params: &[f64]) -> f64 {
+        extended::gnorm_cdf(x, params[0], params[1], self.kbeta)
+    }
+    fn quantile(&self, p: f64, params: &[f64]) -> f64 {
+        extended::gnorm_quantile(p, params[0], params[1], self.kbeta)
+    }
+    rhp_scale2!();
+
+    fn mean_derivs(&self, params: &[f64]) -> (f64, Vec<f64>, Vec<f64>) {
+        extended::location_mean_derivs(params)
+    }
+}
+
+impl DmgsModel for LstK3 {
+    fn pdf(&self, x: f64, params: &[f64]) -> f64 {
+        extended::lst_logpdf(x, params[0], params[1], self.kdf).exp()
+    }
+    fn cdf(&self, x: f64, params: &[f64]) -> f64 {
+        extended::lst_cdf(x, params[0], params[1], self.kdf)
+    }
+    fn quantile(&self, p: f64, params: &[f64]) -> f64 {
+        extended::lst_quantile(p, params[0], params[1], self.kdf)
+    }
+    rhp_scale2!();
+
+    fn mean_derivs(&self, params: &[f64]) -> (f64, Vec<f64>, Vec<f64>) {
+        extended::location_mean_derivs(params)
+    }
+}
+
+impl DmgsModel for GevK3 {
+    fn pdf(&self, x: f64, params: &[f64]) -> f64 {
+        extended::gev_logpdf(x, params[0], params[1], self.kshape).exp()
+    }
+    fn cdf(&self, x: f64, params: &[f64]) -> f64 {
+        extended::gev_cdf(x, params[0], params[1], self.kshape)
+    }
+    fn quantile(&self, p: f64, params: &[f64]) -> f64 {
+        extended::gev_quantile(p, params[0], params[1], self.kshape)
+    }
+    rhp_scale2!();
+
+    fn mean_derivs(&self, params: &[f64]) -> (f64, Vec<f64>, Vec<f64>) {
+        extended::gev_mean_derivs(params, self.kshape)
     }
 }
 

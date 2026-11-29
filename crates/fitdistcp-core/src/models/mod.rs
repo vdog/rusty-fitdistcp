@@ -373,6 +373,9 @@ pub mod norm_p1;
 pub mod weibull;
 
 pub use expon::Exponential;
+pub use extended::{
+    Cauchy, FrechetK1, GevK3, GnormK3, HalfNormal, Logistic, LstK3, ParetoK2, Uniform,
+};
 pub use gamma::{Gamma, GammaScale};
 pub use genextreme::GenExtreme;
 pub use genextreme_p1::GenExtremeP1;
