@@ -64,6 +64,15 @@ pub trait PosteriorDensity: DmgsModel {
     fn positive_parameter_indexes(&self) -> Vec<usize> {
         Vec::new()
     }
+
+    /// Whether the data yield a normalizable posterior for this model.
+    ///
+    /// Most independent-error models are treated as proper here; regression
+    /// models override this for rank-deficient or zero-residual cases where
+    /// the likelihood-only target is not a posterior density.
+    fn posterior_is_proper(&self, _y: &[f64]) -> bool {
+        true
+    }
 }
 
 fn positive_log_prior(params: &[f64], indexes: &[usize]) -> f64 {
@@ -141,6 +150,40 @@ impl PosteriorDensity for NormalP1 {
     }
     fn positive_parameter_indexes(&self) -> Vec<usize> {
         vec![2]
+    }
+
+    fn posterior_is_proper(&self, y: &[f64]) -> bool {
+        // With a flat adjustment the marginal scale tail for normal linear
+        // regression is integrable only when n exceeds the three-parameter
+        // boundary. The predictor also needs nonzero variance and a nonzero
+        // residual sum of squares; otherwise a regression coefficient or the
+        // scale is unidentified.
+        if y.len() <= 3 || self.t.len() != y.len() {
+            return false;
+        }
+        let mean_t = self.mean_t();
+        let mean_y = y.iter().sum::<f64>() / y.len() as f64;
+        let mut s_tt = 0.0;
+        let mut s_ty = 0.0;
+        for (i, &yi) in y.iter().enumerate() {
+            let ct = self.t[i] - mean_t;
+            s_tt += ct * ct;
+            s_ty += ct * (yi - mean_y);
+        }
+        if !(s_tt > 0.0) {
+            return false;
+        }
+        let slope = s_ty / s_tt;
+        let intercept = mean_y - slope * mean_t;
+        let rss: f64 = y
+            .iter()
+            .enumerate()
+            .map(|(i, &yi)| {
+                let r = yi - (intercept + slope * self.t[i]);
+                r * r
+            })
+            .sum();
+        rss > 0.0
     }
 }
 

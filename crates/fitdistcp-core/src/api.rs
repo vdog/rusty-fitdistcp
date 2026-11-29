@@ -515,31 +515,43 @@ fn add_ru_output<M: crate::dmgs::sampling::PosteriorDensity + Clone + Sync>(
     let Some(cfg) = req.ru else {
         return;
     };
-    let sampler =
-        crate::dmgs::sampling::PosteriorSampler::new(model.clone(), cfg.seed, cfg.nsamples);
-    let centered = sampler.sample(mle_params, &req.y);
-    let ru_pdf = sampler.predictive_pdf(&centered, &req.x);
-    let ru_cdf = sampler.predictive_cdf(&centered, &req.x);
-    let deviates = sampler.predictive_deviates(&centered);
-    let mut sorted = deviates.clone();
-    sorted.sort_by(|a, b| a.total_cmp(b));
-    let ru_quantiles = req
-        .p
-        .iter()
-        .map(|&pi| hazen_quantile(&sorted, pi))
-        .collect();
-    let theta_samples = centered
-        .into_iter()
-        .map(|mut th| {
-            if let Some(mean_t) = decenter_location {
-                th[0] -= th[1] * mean_t;
-            }
-            if let Some(mean_t2) = decenter_scale {
-                th[2] -= th[3] * mean_t2;
-            }
-            th
-        })
-        .collect();
+    let (ru_pdf, ru_cdf, deviates, ru_quantiles, theta_samples) =
+        if model.posterior_is_proper(&req.y) {
+            let sampler =
+                crate::dmgs::sampling::PosteriorSampler::new(model.clone(), cfg.seed, cfg.nsamples);
+            let centered = sampler.sample(mle_params, &req.y);
+            let ru_pdf = sampler.predictive_pdf(&centered, &req.x);
+            let ru_cdf = sampler.predictive_cdf(&centered, &req.x);
+            let deviates = sampler.predictive_deviates(&centered);
+            let mut sorted = deviates.clone();
+            sorted.sort_by(|a, b| a.total_cmp(b));
+            let ru_quantiles = req
+                .p
+                .iter()
+                .map(|&pi| hazen_quantile(&sorted, pi))
+                .collect::<Vec<_>>();
+            let theta_samples = centered
+                .into_iter()
+                .map(|mut th| {
+                    if let Some(mean_t) = decenter_location {
+                        th[0] -= th[1] * mean_t;
+                    }
+                    if let Some(mean_t2) = decenter_scale {
+                        th[2] -= th[3] * mean_t2;
+                    }
+                    th
+                })
+                .collect::<Vec<_>>();
+            (ru_pdf, ru_cdf, deviates, ru_quantiles, theta_samples)
+        } else {
+            (
+                vec![f64::NAN; req.x.len()],
+                vec![f64::NAN; req.x.len()],
+                vec![f64::NAN; cfg.nsamples],
+                vec![f64::NAN; req.p.len()],
+                vec![vec![f64::NAN; mle_params.len()]; cfg.nsamples],
+            )
+        };
     result.ru_pdf = Some(ru_pdf);
     result.ru_cdf = Some(ru_cdf);
     result.ru_deviates = Some(deviates);
@@ -1250,30 +1262,38 @@ pub fn predict_norm_p1(model: &crate::models::NormalP1, req: &PredictionRequest)
     };
 
     if let Some(cfg) = req.ru {
-        let sampler =
-            crate::dmgs::sampling::PosteriorSampler::new(model.clone(), cfg.seed, cfg.nsamples);
-        let centered = sampler.sample(&ml_params, y);
-        result.ru_pdf = Some(sampler.predictive_pdf(&centered, &req.x));
-        result.ru_cdf = Some(sampler.predictive_cdf(&centered, &req.x));
-        let deviates = sampler.predictive_deviates(&centered);
-        let mut sorted = deviates.clone();
-        sorted.sort_by(|a, b| a.total_cmp(b));
-        result.ru_quantiles = Some(
-            req.p
-                .iter()
-                .map(|&pi| hazen_quantile(&sorted, pi))
-                .collect(),
-        );
-        result.ru_deviates = Some(deviates);
-        result.theta_samples = Some(
-            centered
-                .into_iter()
-                .map(|mut th| {
-                    th[0] -= th[1] * mean_t;
-                    th
-                })
-                .collect(),
-        );
+        if crate::dmgs::sampling::PosteriorDensity::posterior_is_proper(model, y) {
+            let sampler =
+                crate::dmgs::sampling::PosteriorSampler::new(model.clone(), cfg.seed, cfg.nsamples);
+            let centered = sampler.sample(&ml_params, y);
+            result.ru_pdf = Some(sampler.predictive_pdf(&centered, &req.x));
+            result.ru_cdf = Some(sampler.predictive_cdf(&centered, &req.x));
+            let deviates = sampler.predictive_deviates(&centered);
+            let mut sorted = deviates.clone();
+            sorted.sort_by(|a, b| a.total_cmp(b));
+            result.ru_quantiles = Some(
+                req.p
+                    .iter()
+                    .map(|&pi| hazen_quantile(&sorted, pi))
+                    .collect(),
+            );
+            result.ru_deviates = Some(deviates);
+            result.theta_samples = Some(
+                centered
+                    .into_iter()
+                    .map(|mut th| {
+                        th[0] -= th[1] * mean_t;
+                        th
+                    })
+                    .collect(),
+            );
+        } else {
+            result.ru_pdf = Some(vec![f64::NAN; req.x.len()]);
+            result.ru_cdf = Some(vec![f64::NAN; req.x.len()]);
+            result.ru_quantiles = Some(vec![f64::NAN; req.p.len()]);
+            result.ru_deviates = Some(vec![f64::NAN; cfg.nsamples]);
+            result.theta_samples = Some(vec![vec![f64::NAN; 3]; cfg.nsamples]);
+        }
         result.ru_nsamples = Some(cfg.nsamples);
     }
     result
@@ -2015,6 +2035,34 @@ mod tests {
             assert!(v.is_finite(), "pdf not finite: {v}");
         }
     }
+    #[test]
+    fn improper_norm_p1_posterior_returns_nan_ru_output() {
+        use crate::models::NormalP1;
+        let t = vec![0.0, 1.0, 2.0];
+        let y = vec![1.0, 2.0, 4.0];
+        let req = PredictionRequest {
+            y,
+            x: vec![0.0],
+            p: vec![0.5],
+            t: None,
+            t0: None,
+            n0: None,
+            means: None,
+            ru: Some(RuConfig {
+                nsamples: 4,
+                seed: 0x5eed_c0de,
+            }),
+        };
+        let r = predict_norm_p1(&NormalP1::new(t, 1.0, 1.0), &req);
+        assert!(r
+            .theta_samples
+            .unwrap()
+            .iter()
+            .flatten()
+            .all(|v| v.is_nan()));
+        assert!(r.ru_deviates.unwrap().iter().all(|v| v.is_nan()));
+    }
+
     #[test]
     fn predictor_theta_samples_do_not_depend_on_prediction_point() {
         use crate::models::NormalP1;

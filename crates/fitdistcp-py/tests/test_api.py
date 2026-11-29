@@ -865,3 +865,11 @@ def test_rvs_norm_p1_ru_without_mlcp_returns_posterior_draws():
     assert len(res["ru_deviates"]) == 5
     assert np.all(np.isfinite(res["ru_deviates"]))
     assert res["theta_samples"].shape == (5, 3)
+
+
+def test_rvs_norm_p1_three_observation_posterior_is_nan_not_fabricated():
+    x = np.array([1.0, 2.0, 4.0])
+    t = np.array([0.0, 1.0, 2.0])
+    res = rusty_fitdistcp.rvs_norm_p1(4, x, t=t, t0=1.0, ru=True, mlcp=False)
+    assert np.all(np.isnan(res["ru_deviates"]))
+    assert np.all(np.isnan(res["theta_samples"]))
