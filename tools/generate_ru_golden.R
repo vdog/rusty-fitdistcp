@@ -18,7 +18,7 @@ suppressPackageStartupMessages({
 ref_dir <- "tools/fitdistcp-ref/R"
 for (f in sort(list.files(ref_dir, pattern = "[.]R$", full.names = TRUE))) source(f)
 
-nru <- 1000L
+nru <- 10000L
 p <- c(0.1, 0.5, 0.9)
 seed0 <- 20251129L
 

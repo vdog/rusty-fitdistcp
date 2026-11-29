@@ -34,7 +34,10 @@ fn req(case: &Value) -> PredictionRequest {
         n0: None,
         means: None,
         ru: Some(RuConfig {
-            nsamples: case["ru_nsamples"].as_u64().unwrap() as usize,
+            // Use fewer port-side draws than the fixture: the reference fixture uses
+            // 10k draws to suppress reference-side Monte-Carlo noise, while the
+            // distributional comparisons do not require equal sample sizes.
+            nsamples: 1000,
             // The binding-level fixed seed. The fixture's `seed` is the R seed;
             // streams intentionally differ, so only distributional output is compared.
             seed: 0x5eed_c0de,

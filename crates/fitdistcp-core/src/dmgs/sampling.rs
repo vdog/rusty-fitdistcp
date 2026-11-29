@@ -3,8 +3,11 @@
 //! This is a Rust port of the algorithm used by the reference through Paul
 //! Northrop's `rust` R package: mode relocation, Hessian rotation, construction
 //! of the ratio-of-uniforms bounding rectangle, and rejection sampling with
-//! `r = 1/2`. The implementation is deterministic because it uses the small
-//! dependency-free xorshift64* generator below rather than a process-global RNG.
+//! `r = 1/2`. Positive parameters are log-transformed before sampling (with the
+//! Jacobian included) so the target is unconstrained and posterior tails remain
+//! bounded for the ratio-of-uniforms rectangle. The implementation is
+//! deterministic because it uses the small dependency-free xorshift64*
+//! generator below rather than a process-global RNG.
 
 use nalgebra::DMatrix;
 
@@ -54,6 +57,13 @@ impl XorShift64Star {
 /// `-inf` outside the prior's positive parameter support.
 pub trait PosteriorDensity: DmgsModel {
     fn posterior_log_prior(&self, params: &[f64]) -> f64;
+
+    /// Indexes of parameters constrained to be positive. The sampler logs
+    /// these coordinates so the ratio-of-uniforms target is unconstrained and
+    /// its tail is exponentially rather than algebraically decaying.
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        Vec::new()
+    }
 }
 
 fn positive_log_prior(params: &[f64], indexes: &[usize]) -> f64 {
@@ -75,11 +85,17 @@ impl PosteriorDensity for Normal {
     fn posterior_log_prior(&self, params: &[f64]) -> f64 {
         scale2_prior(params)
     }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![1]
+    }
 }
 
 impl PosteriorDensity for LogNormal {
     fn posterior_log_prior(&self, params: &[f64]) -> f64 {
         scale2_prior(params)
+    }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![1]
     }
 }
 
@@ -87,17 +103,26 @@ impl PosteriorDensity for Gumbel {
     fn posterior_log_prior(&self, params: &[f64]) -> f64 {
         scale2_prior(params)
     }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![1]
+    }
 }
 
 impl PosteriorDensity for GenExtreme {
     fn posterior_log_prior(&self, params: &[f64]) -> f64 {
         scale2_prior(params)
     }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![1]
+    }
 }
 
 impl PosteriorDensity for GenExtremeP1 {
     fn posterior_log_prior(&self, params: &[f64]) -> f64 {
         positive_log_prior(params, &[2])
+    }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![2]
     }
 }
 
@@ -114,11 +139,17 @@ impl PosteriorDensity for NormalP1 {
         // The reference `norm_p1_logf` uses a flat adjustment.
         0.0
     }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![2]
+    }
 }
 
 impl PosteriorDensity for GenPareto {
     fn posterior_log_prior(&self, params: &[f64]) -> f64 {
         positive_log_prior(params, &[0])
+    }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![0]
     }
 }
 
@@ -126,11 +157,17 @@ impl PosteriorDensity for Weibull {
     fn posterior_log_prior(&self, params: &[f64]) -> f64 {
         positive_log_prior(params, &[0, 1])
     }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![0, 1]
+    }
 }
 
 impl PosteriorDensity for Gamma {
     fn posterior_log_prior(&self, params: &[f64]) -> f64 {
         positive_log_prior(params, &[0, 1])
+    }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![0, 1]
     }
 }
 
@@ -138,11 +175,17 @@ impl PosteriorDensity for GammaScale {
     fn posterior_log_prior(&self, params: &[f64]) -> f64 {
         positive_log_prior(params, &[0, 1])
     }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![0, 1]
+    }
 }
 
 impl PosteriorDensity for Exponential {
     fn posterior_log_prior(&self, params: &[f64]) -> f64 {
         positive_log_prior(params, &[0])
+    }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![0]
     }
 }
 
@@ -184,7 +227,22 @@ impl<M: PosteriorDensity + Clone + Sync> PosteriorSampler<M> {
     /// Draw accepted parameter vectors from the model posterior.
     pub fn sample(&self, params: &[f64], y: &[f64]) -> Vec<Vec<f64>> {
         let model = self.model.clone();
-        let logpost = |theta: &[f64]| {
+        let positive = model.positive_parameter_indexes();
+        let to_unconstrained = |theta: &[f64]| {
+            let mut z = theta.to_vec();
+            for &i in &positive {
+                z[i] = z[i].max(f64::MIN_POSITIVE).ln();
+            }
+            z
+        };
+        let from_unconstrained = |z: &[f64]| {
+            let mut theta = z.to_vec();
+            for &i in &positive {
+                theta[i] = z[i].exp();
+            }
+            theta
+        };
+        let logpost_theta = |theta: &[f64]| {
             if !theta.iter().all(|v| v.is_finite()) {
                 return f64::NEG_INFINITY;
             }
@@ -198,7 +256,24 @@ impl<M: PosteriorDensity + Clone + Sync> PosteriorSampler<M> {
             }
             ll + lp
         };
-        ratio_of_uniforms(&logpost, params, self.nsamples, self.seed)
+        // Density in the unconstrained coordinates includes the exp(z_i)
+        // Jacobian for every log-transformed positive parameter.
+        let logpost_z = |z: &[f64]| {
+            if !z.iter().all(|v| v.is_finite()) {
+                return f64::NEG_INFINITY;
+            }
+            let theta = from_unconstrained(z);
+            let base = logpost_theta(&theta);
+            if !base.is_finite() {
+                return f64::NEG_INFINITY;
+            }
+            base + positive.iter().map(|&i| z[i]).sum::<f64>()
+        };
+        let z_init = to_unconstrained(params);
+        ratio_of_uniforms(&logpost_z, &z_init, self.nsamples, self.seed)
+            .into_iter()
+            .map(|z| from_unconstrained(&z))
+            .collect()
     }
 
     /// Monte-Carlo predictive density at `x` from already-drawn `samples`.
@@ -492,9 +567,19 @@ fn ratio_of_uniforms(
     let mut lower = vec![0.0; d];
     let mut upper = vec![0.0; d];
 
+    let box_limits: Vec<f64> = fallback_widths
+        .iter()
+        .map(|w| (30.0 * w).max(5.0))
+        .collect();
+
     for j in 0..d {
         let lower_obj = |rho: &[f64]| {
-            if rho[j] > 0.0 {
+            if rho[j] > 0.0
+                || rho
+                    .iter()
+                    .enumerate()
+                    .any(|(k, &v)| v.abs() > box_limits[k])
+            {
                 return BIG_OBJECTIVE;
             }
             if rho[j] == 0.0 {
@@ -504,7 +589,11 @@ fn ratio_of_uniforms(
             if !lf.is_finite() {
                 return BIG_OBJECTIVE;
             }
-            rho[j] * (power * lf).exp()
+            let scale = (power * lf).exp();
+            if scale == 0.0 {
+                return BIG_OBJECTIVE;
+            }
+            rho[j] * scale
         };
         let mut init_lo = vec![0.0; d];
         init_lo[j] = -0.05 * fallback_widths[j].max(0.05);
@@ -516,7 +605,12 @@ fn ratio_of_uniforms(
         };
 
         let upper_obj = |rho: &[f64]| {
-            if rho[j] < 0.0 {
+            if rho[j] < 0.0
+                || rho
+                    .iter()
+                    .enumerate()
+                    .any(|(k, &v)| v.abs() > box_limits[k])
+            {
                 return BIG_OBJECTIVE;
             }
             if rho[j] == 0.0 {
@@ -526,7 +620,11 @@ fn ratio_of_uniforms(
             if !lf.is_finite() {
                 return BIG_OBJECTIVE;
             }
-            -rho[j] * (power * lf).exp()
+            let scale = (power * lf).exp();
+            if scale == 0.0 {
+                return BIG_OBJECTIVE;
+            }
+            -rho[j] * scale
         };
         let mut init_hi = vec![0.0; d];
         init_hi[j] = 0.05 * fallback_widths[j].max(0.05);
@@ -566,10 +664,16 @@ fn ratio_of_uniforms(
     }
 
     // A well-formed rectangle is expected to accept long before this point. If a
-    // pathological posterior defeats it, repeat the posterior mode rather than
-    // returning a short vector whose length violates the public API contract.
+    // pathological or improper posterior defeats it, expose the failure as NaN
+    // rows rather than fabricating draws at the mode.
+    if out.len() < nsamples {
+        eprintln!(
+            "rou failure acc={} trials={trials} mode={mode:?} lower={lower:?} upper={upper:?}",
+            out.len()
+        );
+    }
     while out.len() < nsamples {
-        out.push(mode.clone());
+        out.push(vec![f64::NAN; d]);
     }
     out
 }
@@ -616,6 +720,40 @@ mod tests {
         let mean_sigma = samples.iter().map(|th| th[1]).sum::<f64>() / samples.len() as f64;
         assert!((mean_mu - 0.2).abs() < 0.35, "mean mu {mean_mu}");
         assert!((mean_sigma - 1.2).abs() < 0.8, "mean sigma {mean_sigma}");
+    }
+
+    #[test]
+    fn short_normal_record_keeps_positive_finite_scale_draws() {
+        let y = vec![0.2, 1.1];
+        let samples = PosteriorSampler::new(Normal, 19, 200).sample(&[0.65, 0.45], &y);
+        assert_eq!(samples.len(), 200);
+        assert!(
+            samples
+                .iter()
+                .all(|th| th.iter().all(|v| v.is_finite()) && th[1] > 0.0),
+            "bad sample: {:?}",
+            samples
+                .iter()
+                .find(|th| !th.iter().all(|v| v.is_finite()) || th[1] <= 0.0)
+        );
+    }
+
+    #[test]
+    fn predictive_output_respects_nonnegative_supports() {
+        use crate::models::{Exponential, LogNormal};
+        assert_eq!(LogNormal.pdf(0.0, 0.0, 1.0), 0.0);
+        assert_eq!(LogNormal.pdf(-1.0, 0.0, 1.0), 0.0);
+        assert_eq!(Exponential.pdf(-1.0, 2.0), 0.0);
+        assert_eq!(Exponential.cdf(-1.0, 2.0), 0.0);
+    }
+
+    #[test]
+    fn impossible_lognormal_record_is_not_fabricated_at_the_mode() {
+        let y = vec![0.0, 1.1, 2.0];
+        let samples =
+            PosteriorSampler::new(crate::models::LogNormal, 23, 20).sample(&[0.0, 1.0], &y);
+        assert_eq!(samples.len(), 20);
+        assert!(samples.iter().any(|th| th.iter().any(|v| v.is_nan())));
     }
 
     #[test]
