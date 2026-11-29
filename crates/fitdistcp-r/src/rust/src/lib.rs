@@ -3104,7 +3104,7 @@ fn dexp_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust: 
     let y = real_vec(&y, "y")?;
     let t0 = maket0(&t, t0i, n0i);
     let n0v = n0i.unwrap_or(1.0);
-    let mut req = make_request(y, x, vec![0.5], None, None, None);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
     with_ru(&mut req, rust, nrust);
     let model = ExpP1::new(t, t0, n0v);
     let mean_t = model.mean_t();
@@ -3126,7 +3126,7 @@ fn pexp_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust: 
     let y = real_vec(&y, "y")?;
     let t0 = maket0(&t, t0i, n0i);
     let n0v = n0i.unwrap_or(1.0);
-    let mut req = make_request(y.clone(), x, vec![0.5], None, None, None);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
     with_ru(&mut req, rust, nrust);
     let model = ExpP1::new(t, t0, n0v);
     let mean_t = model.mean_t();
@@ -3218,7 +3218,7 @@ fn dpareto_p1k2_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nr
     let y = real_vec(&y, "y")?;
     let t0 = maket0(&t, t0i, n0i);
     let n0v = n0i.unwrap_or(1.0);
-    let mut req = make_request(y, x, vec![0.5], None, None, None);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
     with_ru(&mut req, rust, nrust);
     let model = ParetoP1K2::new(t, t0, n0v, kscale);
     let mean_t = model.mean_t();
@@ -3241,7 +3241,7 @@ fn ppareto_p1k2_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nr
     let y = real_vec(&y, "y")?;
     let t0 = maket0(&t, t0i, n0i);
     let n0v = n0i.unwrap_or(1.0);
-    let mut req = make_request(y.clone(), x, vec![0.5], None, None, None);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
     with_ru(&mut req, rust, nrust);
     let model = ParetoP1K2::new(t, t0, n0v, kscale);
     let mean_t = model.mean_t();
@@ -3334,7 +3334,7 @@ fn dlnorm_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust
     let y = real_vec(&y, "y")?;
     let t0 = maket0(&t, t0i, n0i);
     let n0v = n0i.unwrap_or(1.0);
-    let mut req = make_request(y, x, vec![0.5], None, None, None);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
     with_ru(&mut req, rust, nrust);
     let model = LnormP1::new(t, t0, n0v);
     let mean_t = model.mean_t();
@@ -3357,7 +3357,7 @@ fn plnorm_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust
     let y = real_vec(&y, "y")?;
     let t0 = maket0(&t, t0i, n0i);
     let n0v = n0i.unwrap_or(1.0);
-    let mut req = make_request(y.clone(), x, vec![0.5], None, None, None);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
     with_ru(&mut req, rust, nrust);
     let model = LnormP1::new(t, t0, n0v);
     let mean_t = model.mean_t();
@@ -3450,7 +3450,7 @@ fn dlogis_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust
     let y = real_vec(&y, "y")?;
     let t0 = maket0(&t, t0i, n0i);
     let n0v = n0i.unwrap_or(1.0);
-    let mut req = make_request(y, x, vec![0.5], None, None, None);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
     with_ru(&mut req, rust, nrust);
     let model = LogisP1::new(t, t0, n0v);
     let mean_t = model.mean_t();
@@ -3472,7 +3472,7 @@ fn plogis_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust
     let y = real_vec(&y, "y")?;
     let t0 = maket0(&t, t0i, n0i);
     let n0v = n0i.unwrap_or(1.0);
-    let mut req = make_request(y.clone(), x, vec![0.5], None, None, None);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
     with_ru(&mut req, rust, nrust);
     let model = LogisP1::new(t, t0, n0v);
     let mean_t = model.mean_t();
@@ -3562,7 +3562,7 @@ fn dcauchy_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrus
     let y = real_vec(&y, "y")?;
     let t0 = maket0(&t, t0i, n0i);
     let n0v = n0i.unwrap_or(1.0);
-    let mut req = make_request(y, x, vec![0.5], None, None, None);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
     with_ru(&mut req, rust, nrust);
     let model = CauchyP1::new(t, t0, n0v);
     let mean_t = model.mean_t();
@@ -3584,7 +3584,7 @@ fn pcauchy_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrus
     let y = real_vec(&y, "y")?;
     let t0 = maket0(&t, t0i, n0i);
     let n0v = n0i.unwrap_or(1.0);
-    let mut req = make_request(y.clone(), x, vec![0.5], None, None, None);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
     with_ru(&mut req, rust, nrust);
     let model = CauchyP1::new(t, t0, n0v);
     let mean_t = model.mean_t();
@@ -3674,7 +3674,7 @@ fn dgumbel_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrus
     let y = real_vec(&y, "y")?;
     let t0 = maket0(&t, t0i, n0i);
     let n0v = n0i.unwrap_or(1.0);
-    let mut req = make_request(y, x, vec![0.5], None, None, None);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
     with_ru(&mut req, rust, nrust);
     let model = GumbelP1::new(t, t0, n0v);
     let mean_t = model.mean_t();
@@ -3696,7 +3696,7 @@ fn pgumbel_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrus
     let y = real_vec(&y, "y")?;
     let t0 = maket0(&t, t0i, n0i);
     let n0v = n0i.unwrap_or(1.0);
-    let mut req = make_request(y.clone(), x, vec![0.5], None, None, None);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
     with_ru(&mut req, rust, nrust);
     let model = GumbelP1::new(t, t0, n0v);
     let mean_t = model.mean_t();
@@ -3788,7 +3788,7 @@ fn dfrechet_p2k1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, n
     let y = real_vec(&y, "y")?;
     let t0 = maket0(&t, t0i, n0i);
     let n0v = n0i.unwrap_or(1.0);
-    let mut req = make_request(y, x, vec![0.5], None, None, None);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
     with_ru(&mut req, rust, nrust);
     let model = FrechetP2K1::new(t, t0, n0v, kloc);
     let mean_t = model.mean_t();
@@ -3811,7 +3811,7 @@ fn pfrechet_p2k1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, n
     let y = real_vec(&y, "y")?;
     let t0 = maket0(&t, t0i, n0i);
     let n0v = n0i.unwrap_or(1.0);
-    let mut req = make_request(y.clone(), x, vec![0.5], None, None, None);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
     with_ru(&mut req, rust, nrust);
     let model = FrechetP2K1::new(t, t0, n0v, kloc);
     let mean_t = model.mean_t();
@@ -3903,7 +3903,7 @@ fn dweibull_p2_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nru
     let y = real_vec(&y, "y")?;
     let t0 = maket0(&t, t0i, n0i);
     let n0v = n0i.unwrap_or(1.0);
-    let mut req = make_request(y, x, vec![0.5], None, None, None);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
     with_ru(&mut req, rust, nrust);
     let model = WeibullP2::new(t, t0, n0v);
     let mean_t = model.mean_t();
@@ -3925,7 +3925,7 @@ fn pweibull_p2_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nru
     let y = real_vec(&y, "y")?;
     let t0 = maket0(&t, t0i, n0i);
     let n0v = n0i.unwrap_or(1.0);
-    let mut req = make_request(y.clone(), x, vec![0.5], None, None, None);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
     with_ru(&mut req, rust, nrust);
     let model = WeibullP2::new(t, t0, n0v);
     let mean_t = model.mean_t();
@@ -4017,7 +4017,7 @@ fn dgev_p1k3_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust
     let y = real_vec(&y, "y")?;
     let t0 = maket0(&t, t0i, n0i);
     let n0v = n0i.unwrap_or(1.0);
-    let mut req = make_request(y, x, vec![0.5], None, None, None);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
     with_ru(&mut req, rust, nrust);
     let model = GevP1K3::new(t, t0, n0v, kshape);
     let mean_t = model.mean_t();
@@ -4040,7 +4040,7 @@ fn pgev_p1k3_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust
     let y = real_vec(&y, "y")?;
     let t0 = maket0(&t, t0i, n0i);
     let n0v = n0i.unwrap_or(1.0);
-    let mut req = make_request(y.clone(), x, vec![0.5], None, None, None);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
     with_ru(&mut req, rust, nrust);
     let model = GevP1K3::new(t, t0, n0v, kshape);
     let mean_t = model.mean_t();
@@ -4134,7 +4134,7 @@ fn dlst_p1k3_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust
     let y = real_vec(&y, "y")?;
     let t0 = maket0(&t, t0i, n0i);
     let n0v = n0i.unwrap_or(1.0);
-    let mut req = make_request(y, x, vec![0.5], None, None, None);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
     with_ru(&mut req, rust, nrust);
     let model = LstP1K3::new(t, t0, n0v, kdf);
     let mean_t = model.mean_t();
@@ -4157,7 +4157,7 @@ fn plst_p1k3_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust
     let y = real_vec(&y, "y")?;
     let t0 = maket0(&t, t0i, n0i);
     let n0v = n0i.unwrap_or(1.0);
-    let mut req = make_request(y.clone(), x, vec![0.5], None, None, None);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
     with_ru(&mut req, rust, nrust);
     let model = LstP1K3::new(t, t0, n0v, kdf);
     let mean_t = model.mean_t();
@@ -4247,7 +4247,7 @@ fn dnorm_p12_cp(x: Robj, t1: Robj, t2: Robj, t01: Robj, t02: Robj, n01: Robj, n0
     let t01 = maket0(&t1, opt_scalar(&t01, "t01")?, n01v);
     let t02 = maket0(&t2, opt_scalar(&t02, "t02")?, n02v);
     let y = real_vec(&y, "y")?;
-    let mut req = make_request(y, x, vec![0.5], None, None, None);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
     with_ru(&mut req, rust, nrust);
     let model = NormalP12::new(t1, t2, t01, t02, n01v.unwrap_or(1.0), n02v.unwrap_or(1.0));
     let init = model.setics(&req.y, &[]);
@@ -4267,7 +4267,7 @@ fn pnorm_p12_cp(x: Robj, t1: Robj, t2: Robj, t01: Robj, t02: Robj, n01: Robj, n0
     let t01 = maket0(&t1, opt_scalar(&t01, "t01")?, n01v);
     let t02 = maket0(&t2, opt_scalar(&t02, "t02")?, n02v);
     let y = real_vec(&y, "y")?;
-    let mut req = make_request(y.clone(), x, vec![0.5], None, None, None);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
     with_ru(&mut req, rust, nrust);
     let model = NormalP12::new(t1, t2, t01, t02, n01v.unwrap_or(1.0), n02v.unwrap_or(1.0));
     let init = model.setics(&req.y, &[]);
@@ -4359,7 +4359,7 @@ fn dgev_p123_cp(x: Robj, t1: Robj, t2: Robj, t3: Robj, t01: Robj, t02: Robj, t03
     let t02 = maket0(&t2, opt_scalar(&t02, "t02")?, n02v);
     let t03 = maket0(&t3, opt_scalar(&t03, "t03")?, n03v);
     let y = real_vec(&y, "y")?;
-    let mut req = make_request(y, x, vec![0.5], None, None, None);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
     with_ru(&mut req, rust, nrust);
     let model = GenExtremeP123::new(t1, t2, t3, t01, t02, t03, n01v.unwrap_or(1.0), n02v.unwrap_or(1.0), n03v.unwrap_or(1.0));
     let init = model.setics(&req.y, &[]);
@@ -4382,7 +4382,7 @@ fn pgev_p123_cp(x: Robj, t1: Robj, t2: Robj, t3: Robj, t01: Robj, t02: Robj, t03
     let t02 = maket0(&t2, opt_scalar(&t02, "t02")?, n02v);
     let t03 = maket0(&t3, opt_scalar(&t03, "t03")?, n03v);
     let y = real_vec(&y, "y")?;
-    let mut req = make_request(y.clone(), x, vec![0.5], None, None, None);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
     with_ru(&mut req, rust, nrust);
     let model = GenExtremeP123::new(t1, t2, t3, t01, t02, t03, n01v.unwrap_or(1.0), n02v.unwrap_or(1.0), n03v.unwrap_or(1.0));
     let init = model.setics(&req.y, &[]);
@@ -4477,7 +4477,7 @@ fn dgev_p1n_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust:
     let mut t0r = Vec::new(); let mut n0v = Vec::new();
     for (j, col) in t.iter().enumerate() { let nv=vec_value(&n0v_in,j); t0r.push(maket0(col,vec_value(&t0v,j),nv)); n0v.push(nv.unwrap_or(1.0)); }
     let y = real_vec(&y, "y")?;
-    let mut req = make_request(y, x, vec![0.5], None, None, None);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
     with_ru(&mut req, rust, nrust);
     let model = GenExtremeP1N::new(t, t0r, n0v);
     let init = model.setics(&req.y, &[]);
@@ -4497,7 +4497,7 @@ fn pgev_p1n_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust:
     let mut t0r = Vec::new(); let mut n0v = Vec::new();
     for (j, col) in t.iter().enumerate() { let nv=vec_value(&n0v_in,j); t0r.push(maket0(col,vec_value(&t0v,j),nv)); n0v.push(nv.unwrap_or(1.0)); }
     let y = real_vec(&y, "y")?;
-    let mut req = make_request(y.clone(), x, vec![0.5], None, None, None);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
     with_ru(&mut req, rust, nrust);
     let model = GenExtremeP1N::new(t, t0r, n0v);
     let init = model.setics(&req.y, &[]);

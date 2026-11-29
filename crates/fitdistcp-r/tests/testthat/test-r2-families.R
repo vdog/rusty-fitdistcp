@@ -41,3 +41,13 @@ test_that("R2 multi-predictor and posterior surfaces are wired", {
   th <- tcauchy_cp(25, yg)$theta_samples
   expect_equal(ncol(th), 2)
 })
+
+test_that("R2 predictor density wrappers fit training data and evaluate grid", {
+  x <- seq(8, 12, length.out = 20)
+  t <- seq(-1, 1, length.out = 20)
+  grid <- seq(100, 106, length.out = 7)
+  out <- dexp_p1_cp(x, t, t0 = 1, y = grid)
+  expect_length(out$ml_pdf, length(grid))
+  expect_length(out$cp_pdf, length(grid))
+  expect_true(abs(out$ml_params[1] - log(mean(x))) < 0.2)
+})
