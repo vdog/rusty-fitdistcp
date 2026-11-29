@@ -259,8 +259,10 @@ all-`NaN` `ru_pdf` / `ru_cdf` / `ru_quantiles` / `ru_deviates` / `theta_samples`
 | `gev_p1_missing_predictor_is_improper` | empty `t` | `false` |
 | `gev_p1_minimum_size_well_formed_is_proper` | `n = 5`, varying `t` | `true` |
 | `gev_p12_below_minimum_n_is_improper` | `n = 5` | `false` |
-| `gev_p12_constant_predictor_is_improper` | `t2` all equal | `false` |
+| `gev_p12_constant_location_predictor_is_improper` | `t1` all equal | `false` |
+| `gev_p12_constant_scale_predictor_is_improper` | `t2` all equal | `false` |
 | `gev_p12_collinear_predictors_can_be_proper` | `t2 = 2*t1 + 1` | `true` |
+| `gev_p12_exactly_linear_location_fit_is_improper` | `y = 2*t1 + 1`, varying `t2` | `false` |
 | `gev_p12_missing_predictor_is_improper` | empty `t1` or `t2` | `false` |
 | `gev_p12_minimum_size_well_formed_is_proper` | `n = 6`, independent `t1`, `t2` | `true` |
 
@@ -286,8 +288,8 @@ Both assert every `theta_samples` entry and every `ru_deviates` entry is `NaN`, 
 - `cargo test --workspace` must stay green, in particular
   [`tests/ru_golden.rs`](crates/fitdistcp-core/tests/ru_golden.rs) and the
   `predictor_theta_samples_do_not_depend_on_*` tests at
-  [`api.rs:2066`](crates/fitdistcp-core/src/api.rs:2066) and
-  [`api.rs:2143`](crates/fitdistcp-core/src/api.rs:2143). Those fixtures use full-rank
+  [`api.rs:2140`](crates/fitdistcp-core/src/api.rs:2140) and
+  [`api.rs:2217`](crates/fitdistcp-core/src/api.rs:2217). Those fixtures use full-rank
   records with `n` well above the thresholds, so they should be unaffected — verify, do
   not assume.
 

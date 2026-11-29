@@ -130,8 +130,10 @@ pub(crate) fn sample_std_ddof1(x: &[f64]) -> f64 {
 
 /// Centered sum of squares of a predictor, `sum((t_i - mean(t))^2)`.
 ///
-/// Returns `0.0` for empty or non-finite input, so it can be used directly as a
-/// full-rank check for a single-predictor design.
+/// Returns `0.0` for empty, non-finite, or exactly constant input, so it can be
+/// used directly as a full-rank check for a single-predictor design. Positive
+/// overflow remains `f64::INFINITY`: overflowing squares indicate a very large
+/// nonzero spread, not a constant predictor.
 pub(crate) fn centered_sum_of_squares(t: &[f64]) -> f64 {
     if t.is_empty() || !t.iter().all(|v| v.is_finite()) {
         return 0.0;
@@ -141,10 +143,10 @@ pub(crate) fn centered_sum_of_squares(t: &[f64]) -> f64 {
     }
     let mean = sample_mean(t);
     let ss: f64 = t.iter().map(|&ti| (ti - mean) * (ti - mean)).sum();
-    if ss.is_finite() {
-        ss
-    } else {
+    if ss.is_nan() {
         0.0
+    } else {
+        ss
     }
 }
 
@@ -1097,6 +1099,11 @@ mod analytic_vs_numerical {
     #[test]
     fn centered_sum_of_squares_rejects_exactly_constant_decimal_predictor() {
         assert_eq!(centered_sum_of_squares(&[0.1; 10]), 0.0);
+    }
+
+    #[test]
+    fn centered_sum_of_squares_preserves_positive_overflow_as_variation() {
+        assert_eq!(centered_sum_of_squares(&[-1e154, 1e154]), f64::INFINITY);
     }
 
     #[test]

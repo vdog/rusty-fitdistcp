@@ -8,12 +8,12 @@ Guard definitions (4, near-identical by design — NOT duplicates to reconcile):
 - `models/genextreme_p12.rs:268`  GenExtremeP12       (two-predictor, Phase 2)
 - `models/genpareto.rs:140`       GenPareto           ((|v2hat|>=1) || (v2hat>30), -0.98 band)
 
-Threshold constants: `models/mod.rs:271` (GPD delta, -0.98), `:301` (GEV delta, -0.96,
-Issue #4), `:309`/`:319` (the two `*_near_minus_one_shape` helpers), `:216`
-(`GEV_SCALE_FLOOR_REL`), `:227` (`GEV_LOCATION_RUNAWAY_REL`).
+Threshold constants: `models/mod.rs:273` (GPD delta, -0.98), `:303` (GEV delta, -0.96,
+Issue #4), `:311`/`:321` (the two `*_near_minus_one_shape` helpers), `:218`
+(`GEV_SCALE_FLOOR_REL`), `:229` (`GEV_LOCATION_RUNAWAY_REL`).
 
 valid_params / valid_params_for:
-- trait defaults `models/mod.rs:496`, `:513` (the latter delegates to the former)
+- trait defaults `models/mod.rs:498`, `:515` (the latter delegates to the former)
 - GEV `genextreme.rs:556`, `:586`   P1 `genextreme_p1.rs:246`, `:263`
 - P12 `genextreme_p12.rs:352`, `:370`   GPD `genpareto.rs:200`
 
