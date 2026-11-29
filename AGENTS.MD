@@ -3,28 +3,60 @@ Always use the docker container for development tools.  Do not attempt to instal
 ## Code map — revert2ml / valid_params (do not re-derive; read these once)
 
 Guard definitions (4, near-identical by design — NOT duplicates to reconcile):
-- `models/genextreme.rs:234`      GenExtreme          (GEV, |shape|>=1, widened to <=-0.96)
+- `models/genextreme.rs:503`      GenExtreme          (GEV, |shape|>=1, widened to <=-0.96)
 - `models/genextreme_p1.rs:171`   GenExtremeP1        (predictor, same logic)
 - `models/genextreme_p12.rs:268`  GenExtremeP12       (two-predictor, Phase 2)
 - `models/genpareto.rs:140`       GenPareto           ((|v2hat|>=1) || (v2hat>30), -0.98 band)
 
-Threshold constants: `models/mod.rs:189` (GPD margin), `:222` (GEV, Issue #4),
-`:256`-`:266` (GPD-vs-GEV margin docs).
+Threshold constants: `models/mod.rs:220` (GPD delta, -0.98), `:250` (GEV delta, -0.96,
+Issue #4), `:258`/`:268` (the two `*_near_minus_one_shape` helpers), `:165`
+(`GEV_SCALE_FLOOR_REL`), `:176` (`GEV_LOCATION_RUNAWAY_REL`).
 
 valid_params / valid_params_for:
 - trait defaults `models/mod.rs:445`, `:462` (the latter delegates to the former)
-- GEV `genextreme.rs:287`, `:317`   P1 `genextreme_p1.rs:246`, `:263`
+- GEV `genextreme.rs:556`, `:586`   P1 `genextreme_p1.rs:246`, `:263`
 - P12 `genextreme_p12.rs:352`, `:370`   GPD `genpareto.rs:200`
 
 Enforcement call sites (where the guard actually changes output):
-- `mle/mod.rs:260` filters candidates through `valid_params_for`
-- `api.rs:496/507/515` (GEV), `:632/641` (GPD), `:1013/1015`, `:1100/1102`
-- R binding `crates/fitdistcp-r/src/rust/src/lib.rs:746+` (10+ `revert2ml` fields)
-- Py binding `crates/fitdistcp-py/src/lib.rs:1266+` (20+ occurrences);
-  note `:1441` and `:1473` use raw `shape <= -1.0` instead of the model method.
+- `mle/mod.rs:277` filters candidates through `valid_params_for` (`:86` is the
+  single-fit validity check)
+- `api.rs:273` (fit validity), `:743` (`degenerate_fit` flag); `revert2ml` is read at
+  `:732` (GEV), `:895` (GPD), `:1344` (GEV-p1), `:1440` (GEV-p12)
+- R binding `crates/fitdistcp-r/src/rust/src/lib.rs:893+` (25 `revert2ml` occurrences,
+  all via the model method)
+- Py binding `crates/fitdistcp-py/src/lib.rs:1422+` (23 occurrences);
+  note `:1608` and `:1641` use raw `shape <= -1.0` instead of the model method.
 
 Ignore: `crates/fitdistcp-r/src/rust/fitdistcp-core/**` (vendored copy — edit the top-level
 crate only), plus `target/`, `.venv/`, `__pycache__/`, `*.so`, `*.rlib`.
+
+**Keep this map current.** The line numbers above are load-bearing — they are the
+"read these once" shortcut, so a stale number sends the next agent to the wrong
+function. Any change that adds, removes, or moves a line in a file listed here must
+update the corresponding reference in the same commit. Before opening a PR, re-check
+each entry with a search (e.g. `rg -n 'fn revert2ml|fn valid_params' crates/`) and fix
+any drift. If a reference cannot be verified, delete it rather than leaving a guess.
+
+## Plan documents — single source of truth per rule
+
+A plan under `plans/` states each rule **once** and every other section references it.
+When a plan has a criteria block, a helper signature, an implementation sketch, and a
+test table, all four must agree. Before marking a plan ready for review, re-read it
+top-to-bottom and check:
+
+- Every condition in the criteria block appears in the sketch, and vice versa.
+- Every test row's expectation is derivable from the criteria block alone.
+- Parameter lists (`params = [...]`, `p = N`) and any `n >= ...` bound derived from
+  `p` are stated in one place and referenced elsewhere, not restated.
+- Helper names in the sketch match the helper definitions exactly.
+
+If a rule is intentionally dropped from the criteria block, delete it from the helper,
+the sketch, and the test in the same edit — do not leave the block as the outlier.
+
+Known trap: `GenExtremeP12` has **two** predictors, so "each predictor is nonconstant"
+is weaker than "the joint design `[1, t1, t2]` is full rank". A collinear `(t1, t2)`
+pair passes the per-predictor test but leaves a slope unidentified. The joint test is
+`s11*s22 - s12^2 > 0` (equivalently `rank([1, t1, t2]) == 3`).
 
 ## GitHub operations: prefer the GitHub MCP server
 
