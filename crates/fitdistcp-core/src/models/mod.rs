@@ -136,6 +136,9 @@ pub(crate) fn centered_sum_of_squares(t: &[f64]) -> f64 {
     if t.is_empty() || !t.iter().all(|v| v.is_finite()) {
         return 0.0;
     }
+    if t.iter().all(|&v| v == t[0]) {
+        return 0.0;
+    }
     let mean = sample_mean(t);
     let ss: f64 = t.iter().map(|&ti| (ti - mean) * (ti - mean)).sum();
     if ss.is_finite() {
@@ -1087,6 +1090,11 @@ mod analytic_vs_numerical {
             &general_sample(),
             "genextreme_p1",
         );
+    }
+
+    #[test]
+    fn centered_sum_of_squares_rejects_exactly_constant_decimal_predictor() {
+        assert_eq!(centered_sum_of_squares(&[0.1; 10]), 0.0);
     }
 
     #[test]
