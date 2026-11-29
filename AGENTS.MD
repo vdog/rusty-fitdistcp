@@ -8,12 +8,12 @@ Guard definitions (4, near-identical by design — NOT duplicates to reconcile):
 - `models/genextreme_p12.rs:268`  GenExtremeP12       (two-predictor, Phase 2)
 - `models/genpareto.rs:140`       GenPareto           ((|v2hat|>=1) || (v2hat>30), -0.98 band)
 
-Threshold constants: `models/mod.rs:220` (GPD delta, -0.98), `:250` (GEV delta, -0.96,
-Issue #4), `:258`/`:268` (the two `*_near_minus_one_shape` helpers), `:165`
-(`GEV_SCALE_FLOOR_REL`), `:176` (`GEV_LOCATION_RUNAWAY_REL`).
+Threshold constants: `models/mod.rs:271` (GPD delta, -0.98), `:301` (GEV delta, -0.96,
+Issue #4), `:309`/`:319` (the two `*_near_minus_one_shape` helpers), `:216`
+(`GEV_SCALE_FLOOR_REL`), `:227` (`GEV_LOCATION_RUNAWAY_REL`).
 
 valid_params / valid_params_for:
-- trait defaults `models/mod.rs:445`, `:462` (the latter delegates to the former)
+- trait defaults `models/mod.rs:496`, `:513` (the latter delegates to the former)
 - GEV `genextreme.rs:556`, `:586`   P1 `genextreme_p1.rs:246`, `:263`
 - P12 `genextreme_p12.rs:352`, `:370`   GPD `genpareto.rs:200`
 
@@ -24,7 +24,7 @@ Enforcement call sites (where the guard actually changes output):
   `:732` (GEV), `:895` (GPD), `:1344` (GEV-p1), `:1440` (GEV-p12)
 - R binding `crates/fitdistcp-r/src/rust/src/lib.rs:893+` (25 `revert2ml` occurrences,
   all via the model method)
-- Py binding `crates/fitdistcp-py/src/lib.rs:1422+` (23 occurrences);
+- Py binding `crates/fitdistcp-py/src/lib.rs:1422+` (24 occurrences);
   note `:1608` and `:1641` use raw `shape <= -1.0` instead of the model method.
 
 Ignore: `crates/fitdistcp-r/src/rust/fitdistcp-core/**` (vendored copy — edit the top-level
@@ -53,10 +53,11 @@ top-to-bottom and check:
 If a rule is intentionally dropped from the criteria block, delete it from the helper,
 the sketch, and the test in the same edit — do not leave the block as the outlier.
 
-Known trap: `GenExtremeP12` has **two** predictors, so "each predictor is nonconstant"
-is weaker than "the joint design `[1, t1, t2]` is full rank". A collinear `(t1, t2)`
-pair passes the per-predictor test but leaves a slope unidentified. The joint test is
-`s11*s22 - s12^2 > 0` (equivalently `rank([1, t1, t2]) == 3`).
+Known trap: `GenExtremeP12` has **two** predictors entering different parameter
+equations: `t1` drives location and `t2` drives log scale. A collinear `(t1, t2)`
+pair does **not** by itself make the coefficients unidentified, so the posterior
+guard checks each predictor separately and must not use the joint-design test
+`s11*s22 - s12^2 > 0`.
 
 ## GitHub operations: prefer the GitHub MCP server
 
