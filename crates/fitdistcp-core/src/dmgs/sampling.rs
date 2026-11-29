@@ -162,28 +162,15 @@ impl PosteriorDensity for NormalP1 {
             return false;
         }
         let mean_t = self.mean_t();
-        let mean_y = y.iter().sum::<f64>() / y.len() as f64;
         let mut s_tt = 0.0;
-        let mut s_ty = 0.0;
-        for (i, &yi) in y.iter().enumerate() {
+        for (i, _) in y.iter().enumerate() {
             let ct = self.t[i] - mean_t;
             s_tt += ct * ct;
-            s_ty += ct * (yi - mean_y);
         }
         if s_tt <= 0.0 || s_tt.is_nan() {
             return false;
         }
-        let slope = s_ty / s_tt;
-        let intercept = mean_y - slope * mean_t;
-        let rss: f64 = y
-            .iter()
-            .enumerate()
-            .map(|(i, &yi)| {
-                let r = yi - (intercept + slope * self.t[i]);
-                r * r
-            })
-            .sum();
-        rss > 0.0
+        self.mlparams_ols(y)[2] > 0.0
     }
 }
 
@@ -728,12 +715,30 @@ fn ratio_of_uniforms(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{Normal, Weibull};
+    use crate::models::{Normal, NormalP1, Weibull};
 
     fn normal_data() -> Vec<f64> {
         vec![
             0.3, -1.2, 2.4, 0.9, -0.5, 1.7, -2.1, 0.0, 1.1, -0.8, 0.4, 1.3,
         ]
+    }
+
+    #[test]
+    fn tightly_spaced_regression_predictor_keeps_nonzero_residuals_proper() {
+        let t = vec![
+            63513899.230812676,
+            63513899.230840765,
+            63513899.23086885,
+            63513899.23089694,
+        ];
+        let y = vec![
+            48396571.25382965,
+            48396571.25382634,
+            48396571.25382303,
+            48396571.25381972,
+        ];
+        let model = NormalP1::new(t, 0.0, 1.0);
+        assert!(model.posterior_is_proper(&y));
     }
 
     #[test]
