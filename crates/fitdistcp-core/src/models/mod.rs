@@ -361,28 +361,34 @@ pub(crate) fn gev_scale_and_location_ok(loc: f64, scale: f64, y: &[f64]) -> bool
 // | `gamma`           | Gamma            | DMGS     |
 // | `expon`           | Exponential      | Analytic |
 pub mod expon;
+pub mod frechet_p2k1;
 pub mod gamma;
 pub mod genextreme;
 pub mod genextreme_p1;
 pub mod genextreme_p12;
 pub mod genpareto;
+pub mod gev_p1k3;
 pub mod gumbel;
 pub mod lnorm;
 pub mod norm;
 pub mod norm_p1;
 pub mod weibull;
+pub mod weibull_p2;
 
 pub use expon::Exponential;
+pub use frechet_p2k1::FrechetP2K1;
 pub use gamma::{Gamma, GammaScale};
 pub use genextreme::GenExtreme;
 pub use genextreme_p1::GenExtremeP1;
 pub use genextreme_p12::GenExtremeP12;
 pub use genpareto::GenPareto;
+pub use gev_p1k3::GevP1K3;
 pub use gumbel::Gumbel;
 pub use lnorm::LogNormal;
 pub use norm::Normal;
 pub use norm_p1::NormalP1;
 pub use weibull::Weibull;
+pub use weibull_p2::WeibullP2;
 
 pub use numerical::{
     numerical_hessian, numerical_mixed_derivatives, numerical_score, numerical_third_derivatives,
