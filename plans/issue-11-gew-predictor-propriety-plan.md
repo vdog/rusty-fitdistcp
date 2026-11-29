@@ -1,23 +1,23 @@
 # Issue #11 — Posterior propriety guards for the GEV predictor models
 
-Tracking issue: <https://github.com/vdog/rustyfitdistcp/issues/11>
+Tracking issue: <https://github.com/vdog/rusty-fitdistcp/issues/11>
 Follow-up to: PR #10 (Phase 2 posterior sampling)
 
 ## Status checklist
 
 Update this list as each subtask lands. Do not delete completed items.
 
-- [ ] **Phase 0.1** Reproduce current behaviour on short / rank-deficient / exactly-linear GEV-p1 and GEV-p12 records with `ru = true`
-- [ ] **Phase 0.2** Record the reference `rust` package behaviour on the same records (hang / error / plausible-but-meaningless draws)
-- [ ] **Phase 1.1** Add shared predictor-design helpers in `models/mod.rs`
-- [ ] **Phase 1.2** Implement `posterior_is_proper` for `GenExtremeP1`
-- [ ] **Phase 1.3** Implement `posterior_is_proper` for `GenExtremeP12`
-- [ ] **Phase 2.1** Unit tests in `dmgs/sampling.rs`
-- [ ] **Phase 2.2** API-level tests in `api.rs`
-- [ ] **Phase 2.3** R and Python parity tests; confirm `ru = false` output unchanged
-- [ ] **Phase 3.1** Confirm no golden fixture regresses
-- [ ] **Phase 3.2** Document the exact rule set + literature/reference rationale in the trait doc comment and design docs
-- [ ] **Phase 4.1** fmt / clippy / workspace tests / R testthat / Python pytest in the `dev` container
+- [x] **Phase 0.1** Reproduce current behaviour on short / rank-deficient / exactly-linear GEV-p1 and GEV-p12 records with `ru = true`
+- [x] **Phase 0.2** Record the reference `rust` package behaviour on the same records (hang / error / plausible-but-meaningless draws)
+- [x] **Phase 1.1** Add shared predictor-design helpers in `models/mod.rs`
+- [x] **Phase 1.2** Implement `posterior_is_proper` for `GenExtremeP1`
+- [x] **Phase 1.3** Implement `posterior_is_proper` for `GenExtremeP12`
+- [x] **Phase 2.1** Unit tests in `dmgs/sampling.rs`
+- [x] **Phase 2.2** API-level tests in `api.rs`
+- [x] **Phase 2.3** R and Python parity tests; confirm `ru = false` output unchanged
+- [x] **Phase 3.1** Confirm no golden fixture regresses
+- [x] **Phase 3.2** Document the exact rule set + literature/reference rationale in the trait doc comment and design docs
+- [x] **Phase 4.1** fmt / clippy / workspace tests / R testthat / Python pytest in the `dev` container
 - [ ] **Phase 4.2** Open a focused PR with `Closes #11`; file follow-up issues for anything deferred
 
 ---
@@ -70,6 +70,17 @@ Probing the reference package on small or rank-deficient predictor inputs showed
 So "match the reference" is not an option here. The reference's behaviour is itself a
 motivation for the guard, and any divergence must be documented as deliberate.
 
+Recorded Phase 0 evidence:
+
+- Pre-guard port behaviour, reproduced by calling the sampler directly on the
+  degenerate records: `genextreme_p1` with `n = 4`, `genextreme_p1` with an
+  exactly linear record, and `genextreme_p12` with `n = 5` all produced zero
+  finite rows (the numerical fallback emitted `NaN` rows) rather than a clean
+  propriety signal.
+- Reference `rust` probes on the same classes of input generally hung or
+  errored after Hessian warnings; the exactly linear `genextreme_p1` case
+  completed with finite but meaningless parameter draws.
+
 ### 1.3 Why the normal-regression test does not transfer
 
 For normal linear regression with a flat prior on `(beta0, beta1, sigma)` the marginal
@@ -89,8 +100,10 @@ However, the **failure modes are the same three**:
 
 1. **Too few observations.** A `p`-parameter model needs `n > p` for the observed
    information to be non-singular. `GenExtremeP1` has `p = 4`, `GenExtremeP12` has `p = 5`.
-2. **Rank-deficient design.** A constant predictor makes the slope unidentified; for
-   `GenExtremeP12` a collinear `(t1, t2)` pair makes one of the two slopes unidentified.
+2. **Rank-deficient design.** A constant location or scale predictor makes its
+   corresponding slope unidentified. Collinearity between `t1` and `t2` is not
+   a defect in `GenExtremeP12`: `t1` enters the location equation while `t2`
+   enters the separate log-scale equation.
 3. **Degenerate likelihood.** A record with zero residual variation (all `y` equal, or
    `y` exactly on a line in `t`) has no finite MLE, so the sampler's mode search has
    nothing to relocate to.
@@ -142,7 +155,7 @@ proper  iff  y and t are both finite and have matching lengths
         and  (t, y) is not exactly on a line         (scale unidentified)
 ```
 
-`GenExtremeP12` (`params = [beta0, beta1, beta2, scale, shape]`, `p = 5`):
+`GenExtremeP12` (`params = [a1, b1, a2, b2, xi]`, `p = 5`):
 
 ```
 proper  iff  y, t1, t2 are all finite and have matching lengths
@@ -157,9 +170,9 @@ Notes:
 - `n >= 5` / `n >= 6` are the information-matrix rank requirements (`n > p`), anchored
   on the Northrop & Attalides `n >= 4` result for the homogeneous GEV plus one degree of
   freedom per predictor. They are **not** a statistical adequacy claim.
-- The rank tests use the centered cross-product identity `s_tt > 0` (and
-  `s11*s22 - s12^2 > 0` for the `_p12` pair) rather than a correlation coefficient, so
-  they are scale-free and avoid a division by zero when a predictor is constant.
+- The rank tests use the centered sum-of-squares identity `s_tt > 0` for each
+  predictor separately rather than a correlation coefficient, so they are
+  scale-free and avoid a division by zero when that predictor is constant.
 - The "exactly on a line" / "exactly noiseless" tests catch the case the reference
   silently mishandles: a perfect linear fit leaves the GEV scale unidentified, so the
   posterior is improper even though the design is full rank.
@@ -187,10 +200,6 @@ Add small `pub(crate)` helpers next to the existing GEV guards:
 ```rust
 /// Centered sum of squares of a predictor, `sum((t_i - mean(t))^2)`.
 pub(crate) fn centered_sum_of_squares(t: &[f64]) -> f64
-
-/// Whether a two-predictor design is full rank after centering:
-/// `s11 * s22 - s12^2 > 0` with `s_ab` the centered cross-products.
-pub(crate) fn two_predictor_design_full_rank(t1: &[f64], t2: &[f64]) -> bool
 
 /// Whether `y` lies exactly on a straight line in `t` (zero residual SS).
 pub(crate) fn exactly_linear_in(t: &[f64], y: &[f64]) -> bool
@@ -222,8 +231,8 @@ fn posterior_is_proper(&self, y: &[f64]) -> bool {
 
 Extend the `impl PosteriorDensity for GenExtremeP12` block
 ([`sampling.rs:138`](crates/fitdistcp-core/src/dmgs/sampling.rs:138)) analogously, with
-`y.len() >= 6`, both predictor length checks, both centered sums of squares,
-`two_predictor_design_full_rank`, and the noiseless-location test.
+`y.len() >= 6`, both predictor length checks, both centered sums of squares, and the
+noiseless-location test.
 
 ### 3.4 Call sites
 
@@ -251,7 +260,7 @@ all-`NaN` `ru_pdf` / `ru_cdf` / `ru_quantiles` / `ru_deviates` / `theta_samples`
 | `gev_p1_minimum_size_well_formed_is_proper` | `n = 5`, varying `t` | `true` |
 | `gev_p12_below_minimum_n_is_improper` | `n = 5` | `false` |
 | `gev_p12_constant_predictor_is_improper` | `t2` all equal | `false` |
-| `gev_p12_collinear_predictors_are_improper` | `t2 = 2*t1 + 1` | `false` |
+| `gev_p12_collinear_predictors_can_be_proper` | `t2 = 2*t1 + 1` | `true` |
 | `gev_p12_missing_predictor_is_improper` | empty `t1` or `t2` | `false` |
 | `gev_p12_minimum_size_well_formed_is_proper` | `n = 6`, independent `t1`, `t2` | `true` |
 
@@ -284,21 +293,22 @@ Both assert every `theta_samples` entry and every `ru_deviates` entry is `NaN`, 
 
 ---
 
-## 5. Open questions for review
+## 5. Review decisions
 
-- **Q1 — `n >= 5` / `n >= 6` vs a stricter floor.** The plan uses the information-matrix
-  rank bound. Should the GEV models instead reuse `MIN_SUPPORTED_N = 8`
-  ([`api.rs:220`](crates/fitdistcp-core/src/api.rs:220))? The rank bound is the minimum
-  for a non-singular information matrix; `8` would be a statistical-adequacy choice.
-- **Q2 — missing predictor.** The plan rejects an empty predictor as improper. The
-  alternative is to let it degenerate to a constant-location model (the current
-  `without_predictor()` behaviour). Confirm rejection is preferred.
-- **Q3 — exactly-linear test tolerance.** "Exactly on a line" is a floating-point test.
-  Should it use an exact `== 0.0` residual SS, or a relative tolerance tied to
-  `gev_data_spread`? An exact test is safest (no false rejections) but may miss
-  near-perfect fits that the reference also mishandles.
-- **Q4 — `GenExtreme` (homogeneous GEV).** It is not a regression model and has no
-  predictor, so it is out of scope here. Confirm it should keep the `true` default.
+- **Q1 — minimum sample sizes.** Keep the conservative `n >= 5` (`GenExtremeP1`)
+  and `n >= 6` (`GenExtremeP12`) information-rank minimums; do not raise them to
+  the statistical-adequacy-oriented `MIN_SUPPORTED_N = 8`.
+- **Q2 — missing predictor.** Reject an empty predictor for posterior sampling.
+  The homogeneous `GenExtreme` model remains the supported no-predictor path.
+- **Q3 — exactly-linear tolerance.** Use an exact zero residual-SS test, with no
+  relative tolerance. Near-perfect but nonzero fits are left to the numerical
+  second layer.
+- **Q4 — homogeneous `GenExtreme`.** Out of scope; it keeps the trait's `true`
+  default because it is not a predictor regression model.
+- **Predictor collinearity.** There is no `t1`/`t2` collinearity check. In
+  `GenExtremeP12`, `t1` drives location and `t2` drives log scale, so even
+  perfectly collinear predictor vectors can identify coefficients in separate
+  parameter equations.
 
 ---
 

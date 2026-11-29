@@ -70,6 +70,18 @@ pub trait PosteriorDensity: DmgsModel {
     /// Most independent-error models are treated as proper here; regression
     /// models override this for rank-deficient or zero-residual cases where
     /// the likelihood-only target is not a posterior density.
+    ///
+    /// For the GEV predictor models this is a conservative structural
+    /// identifiability guard, not a proof of necessary-and-sufficient posterior
+    /// propriety. Northrop and Attalides establish `n >= 4` for the homogeneous
+    /// GEV with independent uniform parameter priors, but no corresponding
+    /// theorem is known for the regression models. `GenExtremeP1` therefore
+    /// requires a finite, nonempty, nonconstant predictor, `n >= 5`, and a
+    /// nonzero exact linear residual sum of squares. `GenExtremeP12` requires
+    /// finite, nonempty, nonconstant location and scale predictors, `n >= 6`,
+    /// and a nonzero exact residual sum of squares for the location fit. The
+    /// two predictors are checked separately because `t1` enters location while
+    /// `t2` enters log scale; their mutual collinearity is not a defect.
     fn posterior_is_proper(&self, _y: &[f64]) -> bool {
         true
     }
@@ -133,6 +145,25 @@ impl PosteriorDensity for GenExtremeP1 {
     fn positive_parameter_indexes(&self) -> Vec<usize> {
         vec![2]
     }
+
+    fn posterior_is_proper(&self, y: &[f64]) -> bool {
+        // Conservative structural guard: the homogeneous GEV needs at least four
+        // observations under a uniform shape prior, and the location slope adds
+        // one more parameter. A missing or constant predictor leaves a location
+        // coefficient unidentified; an exactly linear record leaves the scale
+        // unidentified.
+        if self.t.is_empty()
+            || self.t.len() != y.len()
+            || y.len() < 5
+            || !self.t.iter().chain(y.iter()).all(|v| v.is_finite())
+        {
+            return false;
+        }
+        if crate::models::centered_sum_of_squares(&self.t) <= 0.0 {
+            return false;
+        }
+        !crate::models::exactly_linear_in(&self.t, y)
+    }
 }
 
 impl PosteriorDensity for GenExtremeP12 {
@@ -140,6 +171,34 @@ impl PosteriorDensity for GenExtremeP12 {
         // The reference `gev_p12_logf` uses the likelihood with a flat adjustment:
         // scale positivity is already guaranteed by its exp(log-scale) parameterization.
         0.0
+    }
+
+    fn posterior_is_proper(&self, y: &[f64]) -> bool {
+        // The five-parameter model has location coefficients (a1,b1) driven by
+        // t1 and log-scale coefficients (a2,b2) driven by t2. Each predictor is
+        // checked only for its own slope's identifiability; collinearity between
+        // t1 and t2 does not make the coefficients unidentified because they
+        // enter different parameter equations.
+        if self.t1.is_empty()
+            || self.t2.is_empty()
+            || self.t1.len() != y.len()
+            || self.t2.len() != y.len()
+            || y.len() < 6
+            || !self
+                .t1
+                .iter()
+                .chain(self.t2.iter())
+                .chain(y.iter())
+                .all(|v| v.is_finite())
+        {
+            return false;
+        }
+        if crate::models::centered_sum_of_squares(&self.t1) <= 0.0
+            || crate::models::centered_sum_of_squares(&self.t2) <= 0.0
+        {
+            return false;
+        }
+        !crate::models::exactly_linear_in(&self.t1, y)
     }
 }
 
@@ -715,7 +774,7 @@ fn ratio_of_uniforms(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{Normal, NormalP1, Weibull};
+    use crate::models::{GenExtremeP1, GenExtremeP12, Normal, NormalP1, Weibull};
 
     fn normal_data() -> Vec<f64> {
         vec![
@@ -738,6 +797,121 @@ mod tests {
             48396571.25381972,
         ];
         let model = NormalP1::new(t, 0.0, 1.0);
+        assert!(model.posterior_is_proper(&y));
+    }
+
+    fn gev_p1_case(n: usize) -> (Vec<f64>, Vec<f64>, GenExtremeP1) {
+        let t: Vec<f64> = (0..n).map(|i| i as f64 - (n as f64 - 1.0) / 2.0).collect();
+        let y: Vec<f64> = t
+            .iter()
+            .enumerate()
+            .map(|(i, &ti)| 0.4 + ti + 0.17 * (i % 3) as f64)
+            .collect();
+        let model = GenExtremeP1::new(t.clone(), 0.0, 1.0);
+        (t, y, model)
+    }
+
+    fn gev_p12_case(n: usize) -> (Vec<f64>, Vec<f64>, Vec<f64>, GenExtremeP12) {
+        let t1: Vec<f64> = (0..n).map(|i| i as f64 - (n as f64 - 1.0) / 2.0).collect();
+        let t2: Vec<f64> = (0..n)
+            .map(|i| ((i * 7 + 1) % n) as f64 - (n as f64 - 1.0) / 2.0)
+            .collect();
+        let y: Vec<f64> = t1
+            .iter()
+            .enumerate()
+            .map(|(i, &ti)| 0.4 + ti + 0.11 * (i % 4) as f64)
+            .collect();
+        let model = GenExtremeP12::new(t1.clone(), t2.clone(), 0.0, 0.0, 1.0, 1.0);
+        (t1, t2, y, model)
+    }
+
+    #[test]
+    fn gev_p1_below_minimum_n_is_improper() {
+        let (_, y, model) = gev_p1_case(4);
+        assert!(!model.posterior_is_proper(&y));
+    }
+
+    #[test]
+    fn gev_p1_constant_predictor_is_improper() {
+        let (_, y, _) = gev_p1_case(10);
+        let model = GenExtremeP1::new(vec![0.5; 10], 0.0, 1.0);
+        assert!(!model.posterior_is_proper(&y));
+    }
+
+    #[test]
+    fn gev_p1_exactly_linear_fit_is_improper() {
+        let t: Vec<f64> = (0..10).map(|i| i as f64).collect();
+        let y: Vec<f64> = t.iter().map(|&ti| 1.0 + 2.0 * ti).collect();
+        let model = GenExtremeP1::new(t, 0.0, 1.0);
+        assert!(!model.posterior_is_proper(&y));
+    }
+
+    #[test]
+    fn gev_p1_missing_predictor_is_improper() {
+        let (_, y, _) = gev_p1_case(10);
+        assert!(!GenExtremeP1::without_predictor().posterior_is_proper(&y));
+    }
+
+    #[test]
+    fn gev_p1_minimum_size_well_formed_is_proper() {
+        let (_, y, model) = gev_p1_case(5);
+        assert!(model.posterior_is_proper(&y));
+    }
+
+    #[test]
+    fn gev_p12_below_minimum_n_is_improper() {
+        let (_, _, y, model) = gev_p12_case(5);
+        assert!(!model.posterior_is_proper(&y));
+    }
+
+    #[test]
+    fn gev_p12_constant_location_predictor_is_improper() {
+        let (_, t2, y, _) = gev_p12_case(10);
+        let model = GenExtremeP12::new(vec![0.5; 10], t2, 0.0, 0.0, 1.0, 1.0);
+        assert!(!model.posterior_is_proper(&y));
+    }
+
+    #[test]
+    fn gev_p12_constant_scale_predictor_is_improper() {
+        let (t1, _, y, _) = gev_p12_case(10);
+        let model = GenExtremeP12::new(t1, vec![0.5; 10], 0.0, 0.0, 1.0, 1.0);
+        assert!(!model.posterior_is_proper(&y));
+    }
+
+    #[test]
+    fn gev_p12_missing_predictor_is_improper() {
+        let (t1, t2, y, _) = gev_p12_case(10);
+        assert!(
+            !GenExtremeP12::new(Vec::new(), t2.clone(), 0.0, 0.0, 1.0, 1.0).posterior_is_proper(&y)
+        );
+        assert!(!GenExtremeP12::new(t1, Vec::new(), 0.0, 0.0, 1.0, 1.0).posterior_is_proper(&y));
+    }
+
+    #[test]
+    fn gev_p12_exactly_linear_location_fit_is_improper() {
+        let (t1, t2, _, _) = gev_p12_case(10);
+        let y: Vec<f64> = t1.iter().map(|&ti| 1.0 + 2.0 * ti).collect();
+        let model = GenExtremeP12::new(t1, t2, 0.0, 0.0, 1.0, 1.0);
+        assert!(!model.posterior_is_proper(&y));
+    }
+
+    #[test]
+    fn gev_p12_collinear_predictors_can_be_proper() {
+        let n = 10;
+        let t1: Vec<f64> = (0..n).map(|i| i as f64).collect();
+        let t2: Vec<f64> = t1.iter().map(|&ti| 1.0 + 2.0 * ti).collect();
+        let y: Vec<f64> = t1
+            .iter()
+            .enumerate()
+            .map(|(i, &ti)| 0.4 + ti + 0.13 * (i % 3) as f64)
+            .collect();
+        let model = GenExtremeP12::new(t1, t2, 0.0, 0.0, 1.0, 1.0);
+        assert!(model.posterior_is_proper(&y));
+    }
+
+    #[test]
+    fn gev_p12_minimum_size_well_formed_is_proper() {
+        let (_, _, y, model) = gev_p12_case(6);
         assert!(model.posterior_is_proper(&y));
     }
 

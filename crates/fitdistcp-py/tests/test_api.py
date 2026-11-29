@@ -873,3 +873,41 @@ def test_rvs_norm_p1_three_observation_posterior_is_nan_not_fabricated():
     res = rusty_fitdistcp.rvs_norm_p1(4, x, t=t, t0=1.0, ru=True, mlcp=False)
     assert np.all(np.isnan(res["ru_deviates"]))
     assert np.all(np.isnan(res["theta_samples"]))
+
+
+def test_gev_p1_short_record_posterior_is_nan_not_fabricated():
+    x = np.array([1.0, 2.2, 3.1, 4.4])
+    t = np.array([0.0, 1.0, 2.0, 3.0])
+    res = rusty_fitdistcp.genextreme_p1.ppf(
+        x, t, t0=1.0, p=np.array([0.5]), ru=True, ru_nsamples=4
+    )
+    assert np.all(np.isnan(res["ru_quantiles"]))
+
+
+def test_gev_p1_exactly_linear_posterior_is_nan_not_fabricated():
+    t = np.arange(10, dtype=float)
+    x = 1.0 + 2.0 * t
+    res = rusty_fitdistcp.genextreme_p1.ppf(
+        x, t, t0=1.0, p=np.array([0.5]), ru=True, ru_nsamples=4
+    )
+    assert np.all(np.isnan(res["ru_quantiles"]))
+
+
+def test_gev_p12_short_record_posterior_is_nan_not_fabricated():
+    x = np.array([1.0, 2.2, 3.1, 4.4, 4.9])
+    t1 = np.arange(5, dtype=float)
+    t2 = t1[::-1].copy()
+    res = rusty_fitdistcp.genextreme_p12.ppf(
+        x, t1, t2, t01=1.0, t02=1.0, p=np.array([0.5]), ru=True, ru_nsamples=4
+    )
+    assert np.all(np.isnan(res["ru_quantiles"]))
+
+
+def test_gev_p12_constant_scale_predictor_posterior_is_nan_not_fabricated():
+    t1 = np.arange(10, dtype=float)
+    t2 = np.full(10, 0.5)
+    x = 0.4 + t1 + 0.1 * (np.arange(10) % 3)
+    res = rusty_fitdistcp.genextreme_p12.ppf(
+        x, t1, t2, t01=1.0, t02=1.0, p=np.array([0.5]), ru=True, ru_nsamples=4
+    )
+    assert np.all(np.isnan(res["ru_quantiles"]))

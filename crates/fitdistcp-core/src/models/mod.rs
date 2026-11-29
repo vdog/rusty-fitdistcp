@@ -128,6 +128,52 @@ pub(crate) fn sample_std_ddof1(x: &[f64]) -> f64 {
     (ss / (nf - 1.0)).sqrt()
 }
 
+/// Centered sum of squares of a predictor, `sum((t_i - mean(t))^2)`.
+///
+/// Returns `0.0` for empty or non-finite input, so it can be used directly as a
+/// full-rank check for a single-predictor design.
+pub(crate) fn centered_sum_of_squares(t: &[f64]) -> f64 {
+    if t.is_empty() || !t.iter().all(|v| v.is_finite()) {
+        return 0.0;
+    }
+    let mean = sample_mean(t);
+    let ss: f64 = t.iter().map(|&ti| (ti - mean) * (ti - mean)).sum();
+    if ss.is_finite() {
+        ss
+    } else {
+        0.0
+    }
+}
+
+/// Whether `y` lies exactly on a straight line in `t` (zero residual SS).
+///
+/// This is deliberately an exact zero test: near-linear records are left to the
+/// numerical sampler's second-layer failure handling. Length mismatches and
+/// non-finite inputs return `false`; callers validate those separately.
+pub(crate) fn exactly_linear_in(t: &[f64], y: &[f64]) -> bool {
+    if t.len() != y.len() || t.len() < 2 || !t.iter().chain(y.iter()).all(|v| v.is_finite()) {
+        return false;
+    }
+    let s_tt = centered_sum_of_squares(t);
+    if s_tt <= 0.0 {
+        return false;
+    }
+    let mean_t = sample_mean(t);
+    let mean_y = sample_mean(y);
+    let mut s_ty = 0.0;
+    let mut rss = 0.0;
+    for i in 0..t.len() {
+        s_ty += (t[i] - mean_t) * (y[i] - mean_y);
+    }
+    let slope = s_ty / s_tt;
+    let intercept = mean_y - slope * mean_t;
+    for i in 0..t.len() {
+        let r = y[i] - (intercept + slope * t[i]);
+        rss += r * r;
+    }
+    rss == 0.0
+}
+
 /// Relative scale floor for the GEV degenerate-fit guard (Issue 2 re-check,
 /// item B1).
 ///

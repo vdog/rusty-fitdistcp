@@ -751,3 +751,37 @@ test_that("qgev_p12_cp matches the golden fixture predictor transforms", {
     expect_identical(q$revert2ml, case$revert2ml)
   }
 })
+
+test_that("short and degenerate GEV predictor posteriors return NaN not fabricated draws", {
+  x4 <- c(1.0, 2.2, 3.1, 4.4)
+  t4 <- 0:3
+  q <- qgev_p1_cp(x4, t4, t0 = 1, n0 = NA, p = c(0.5), rust = TRUE, nrust = 4)
+  expect_true(all(is.nan(q$ru_quantiles)))
+
+  t10 <- 0:9
+  xline <- 1 + 2 * t10
+  qline <- qgev_p1_cp(xline, t10, t0 = 1, n0 = NA, p = c(0.5), rust = TRUE, nrust = 4)
+  expect_true(all(is.nan(qline$ru_quantiles)))
+  thline <- tgev_p1_cp(4, xline, t10)$theta_samples
+  expect_true(all(is.nan(thline)))
+
+  x5 <- c(1.0, 2.2, 3.1, 4.4, 4.9)
+  t15 <- 0:4
+  t25 <- 4:0
+  q12 <- qgev_p12_cp(
+    x5, t15, t25, t01 = 1, t02 = 1, n01 = NA, n02 = NA,
+    p = c(0.5), rust = TRUE, nrust = 4
+  )
+  expect_true(all(is.nan(q12$ru_quantiles)))
+
+  t1 <- 0:9
+  t2const <- rep(0.5, 10)
+  x <- 0.4 + t1 + 0.1 * (0:9 %% 3)
+  q12const <- qgev_p12_cp(
+    x, t1, t2const, t01 = 1, t02 = 1, n01 = NA, n02 = NA,
+    p = c(0.5), rust = TRUE, nrust = 4
+  )
+  expect_true(all(is.nan(q12const$ru_quantiles)))
+  th12 <- tgev_p12_cp(4, x, t1, t2const)$theta_samples
+  expect_true(all(is.nan(th12)))
+})
