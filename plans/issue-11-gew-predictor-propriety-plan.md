@@ -18,7 +18,7 @@ Update this list as each subtask lands. Do not delete completed items.
 - [x] **Phase 3.1** Confirm no golden fixture regresses
 - [x] **Phase 3.2** Document the exact rule set + literature/reference rationale in the trait doc comment and design docs
 - [x] **Phase 4.1** fmt / clippy / workspace tests / R testthat / Python pytest in the `dev` container
-- [ ] **Phase 4.2** Open a focused PR with `Closes #11`; file follow-up issues for anything deferred
+- [x] **Phase 4.2** Open a focused PR with `Closes #11`; file follow-up issues for anything deferred
 
 ---
 
