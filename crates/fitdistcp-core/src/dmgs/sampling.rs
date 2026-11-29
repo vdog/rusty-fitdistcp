@@ -13,9 +13,10 @@ use nalgebra::DMatrix;
 
 use crate::dmgs::{DmgsModel, Integrator};
 use crate::models::{
-    Cauchy, CauchyP1, ExpP1, Exponential, FrechetK1, Gamma, GammaScale, GenExtreme, GenExtremeP1,
-    GenExtremeP12, GenPareto, GevK3, GnormK3, Gumbel, GumbelP1, HalfNormal, LnormP1, LogNormal,
-    LogisP1, Logistic, LstK3, LstP1K3, Normal, NormalP1, ParetoK2, ParetoP1K2, Uniform, Weibull,
+    Cauchy, CauchyP1, ExpP1, Exponential, FrechetK1, FrechetP2K1, Gamma, GammaScale, GenExtreme,
+    GenExtremeP1, GenExtremeP12, GenPareto, GevK3, GevP1K3, GnormK3, Gumbel, GumbelP1, HalfNormal,
+    LnormP1, LogNormal, LogisP1, Logistic, LstK3, LstP1K3, Normal, NormalP1, ParetoK2, ParetoP1K2,
+    Uniform, Weibull, WeibullP2,
 };
 
 /// xorshift64* generator, chosen so posterior sampling adds no crate dependency.
@@ -231,6 +232,87 @@ impl PosteriorDensity for NormalP1 {
             return false;
         }
         self.mlparams_ols(y)[2] > 0.0
+    }
+}
+
+impl PosteriorDensity for FrechetP2K1 {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        // Reference `frechet_p2k1_logf`: `-log(lambda)` for the positive shape.
+        positive_log_prior(params, &[2])
+    }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![2]
+    }
+
+    fn posterior_is_proper(&self, y: &[f64]) -> bool {
+        // Three fitted coefficients require n > 3 for a nonzero-information
+        // regression posterior. The slope is unidentified when the predictor is
+        // missing or constant; observations must be inside the known-location
+        // support for the target to be a density.
+        if self.t.is_empty()
+            || self.t.len() != y.len()
+            || y.len() <= 3
+            || !self.t.iter().chain(y.iter()).all(|v| v.is_finite())
+        {
+            return false;
+        }
+        crate::models::centered_sum_of_squares(&self.t) > 0.0 && y.iter().all(|&v| v >= self.kloc)
+    }
+}
+
+impl PosteriorDensity for WeibullP2 {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        // Reference `weibull_p2_logf` first applies `min(20, shape)` and the
+        // positive clamp, then adds `-log(shape)` using that clamped value.
+        if !(params[0].is_finite() && params[0] > 0.0) {
+            return f64::NEG_INFINITY;
+        }
+        -WeibullP2::clamped_shape(params[0]).ln()
+    }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![0]
+    }
+
+    fn posterior_is_proper(&self, y: &[f64]) -> bool {
+        // Same structural regression requirements as the other three-parameter
+        // predictor families, plus the Weibull positive-support requirement.
+        if self.t.is_empty()
+            || self.t.len() != y.len()
+            || y.len() <= 3
+            || !self.t.iter().chain(y.iter()).all(|v| v.is_finite())
+        {
+            return false;
+        }
+        crate::models::centered_sum_of_squares(&self.t) > 0.0 && y.iter().all(|&v| v >= 0.0)
+    }
+}
+
+impl PosteriorDensity for GevP1K3 {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        // Reference `gev_p1k3_logf`: right-Haar `-log(sigma)` adjustment.
+        positive_log_prior(params, &[2])
+    }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![2]
+    }
+
+    fn posterior_is_proper(&self, y: &[f64]) -> bool {
+        // The reference disables posterior sampling in the `kshape <= -1`
+        // reversion regime. Otherwise mirror the GEV location-regression guard
+        // with three fitted coefficients (`n > 3`), a nonconstant predictor,
+        // and a nonzero residual scale.
+        if self.revert2ml()
+            || self.t.is_empty()
+            || self.t.len() != y.len()
+            || y.len() <= 3
+            || !self.t.iter().chain(y.iter()).all(|v| v.is_finite())
+        {
+            return false;
+        }
+        if crate::models::centered_sum_of_squares(&self.t) <= 0.0 {
+            return false;
+        }
+        !crate::models::exactly_linear_in(&self.t, y)
     }
 }
 

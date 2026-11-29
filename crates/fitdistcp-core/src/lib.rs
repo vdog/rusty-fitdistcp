@@ -45,8 +45,8 @@ pub use models::{
 };
 // Phase 1 distribution models (§3).
 pub use models::{
-    Exponential, Gamma, GenExtreme, GenExtremeP1, GenPareto, Gumbel, LogNormal, Normal, NormalP1,
-    Weibull,
+    Exponential, FrechetP2K1, Gamma, GenExtreme, GenExtremeP1, GenPareto, GevP1K3, Gumbel,
+    LogNormal, Normal, NormalP1, Weibull, WeibullP2,
 };
 // W10: negative-shape GEV helper (reference `movexiawayfromzero`).
 pub use models::genextreme::movexiawayfromzero;

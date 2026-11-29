@@ -363,11 +363,13 @@ pub(crate) fn gev_scale_and_location_ok(loc: f64, scale: f64, y: &[f64]) -> bool
 pub mod cauchy_p1;
 pub mod exp_p1;
 pub mod expon;
+pub mod frechet_p2k1;
 pub mod gamma;
 pub mod genextreme;
 pub mod genextreme_p1;
 pub mod genextreme_p12;
 pub mod genpareto;
+pub mod gev_p1k3;
 pub mod gumbel;
 pub mod gumbel_p1;
 pub mod lnorm;
@@ -379,6 +381,7 @@ pub mod norm_p1;
 pub(crate) mod p1_common;
 pub mod pareto_p1k2;
 pub mod weibull;
+pub mod weibull_p2;
 
 pub use cauchy_p1::CauchyP1;
 pub use exp_p1::ExpP1;
@@ -386,11 +389,13 @@ pub use expon::Exponential;
 pub use extended::{
     Cauchy, FrechetK1, GevK3, GnormK3, HalfNormal, Logistic, LstK3, ParetoK2, Uniform,
 };
+pub use frechet_p2k1::FrechetP2K1;
 pub use gamma::{Gamma, GammaScale};
 pub use genextreme::GenExtreme;
 pub use genextreme_p1::GenExtremeP1;
 pub use genextreme_p12::GenExtremeP12;
 pub use genpareto::GenPareto;
+pub use gev_p1k3::GevP1K3;
 pub use gumbel::Gumbel;
 pub use gumbel_p1::GumbelP1;
 pub use lnorm::LogNormal;
@@ -401,6 +406,7 @@ pub use norm::Normal;
 pub use norm_p1::NormalP1;
 pub use pareto_p1k2::ParetoP1K2;
 pub use weibull::Weibull;
+pub use weibull_p2::WeibullP2;
 
 pub use numerical::{
     numerical_hessian, numerical_mixed_derivatives, numerical_score, numerical_third_derivatives,
