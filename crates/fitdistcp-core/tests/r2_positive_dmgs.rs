@@ -278,3 +278,17 @@ fn alternate_dmgs_prediction_paths_produce_finite_output() {
         ld.cp_pdf
     );
 }
+
+#[test]
+fn invgauss_concentrated_cdf_and_quantile_stay_finite() {
+    let shape = 1.0e6;
+    let mean = 1.0;
+    for &x in &[0.5, 0.9, 1.0, 1.1, 2.0] {
+        let c = InvGauss.cdf(x, &[mean, shape]);
+        assert!(c.is_finite() && (0.0..=1.0).contains(&c), "cdf({x})={c}");
+    }
+    for &p in &[0.1, 0.5, 0.9] {
+        let q = InvGauss.quantile(p, &[mean, shape]);
+        assert!(q.is_finite() && q > 0.0, "quantile({p})={q}");
+    }
+}

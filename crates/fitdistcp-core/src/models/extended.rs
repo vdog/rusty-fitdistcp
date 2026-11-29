@@ -290,13 +290,33 @@ pub(crate) fn invgauss_logpdf(y: f64, mean: f64, shape: f64) -> f64 {
         - shape * (y - mean).powi(2) / (2.0 * mean * mean * y)
 }
 
+fn log_normal_cdf_z(z: f64) -> f64 {
+    let cdf = normal_cdf_z(z);
+    if cdf > 0.0 {
+        return cdf.ln();
+    }
+    // Far-left-tail asymptotic expansion of log Phi(z). This branch is only
+    // reached when the ordinary CDF has underflowed, where the expansion is
+    // already highly accurate; it avoids the common exp(a)*Phi(b) NaN product.
+    let x = -z;
+    let inv2 = 1.0 / (x * x);
+    let series = 1.0 - inv2 + 3.0 * inv2 * inv2 - 15.0 * inv2.powi(3) + 105.0 * inv2.powi(4);
+    -0.5 * x * x - x.ln() - 0.5 * (2.0 * std::f64::consts::PI).ln() + series.ln()
+}
+
 pub(crate) fn invgauss_cdf(y: f64, mean: f64, shape: f64) -> f64 {
     if y <= 0.0 {
         return 0.0;
     }
     let a = (shape / y).sqrt() * (y / mean - 1.0);
     let b = -(shape / y).sqrt() * (y / mean + 1.0);
-    normal_cdf_z(a) + (2.0 * shape / mean).exp() * normal_cdf_z(b)
+    let log_tail_term = 2.0 * shape / mean + log_normal_cdf_z(b);
+    let tail_term = if log_tail_term < -745.0 {
+        0.0
+    } else {
+        log_tail_term.exp()
+    };
+    (normal_cdf_z(a) + tail_term).clamp(0.0, 1.0)
 }
 
 pub(crate) fn invgauss_quantile(p: f64, mean: f64, shape: f64) -> f64 {
