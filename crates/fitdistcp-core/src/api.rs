@@ -2064,6 +2064,83 @@ mod tests {
     }
 
     #[test]
+    fn predictor_theta_samples_do_not_depend_on_predictor_count() {
+        use crate::models::{GenExtremeP1, GenExtremeP12, NormalP1};
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../../tests/golden/ru_golden.json")).unwrap();
+        let vec_at = |model: &str, key: &str| {
+            fixture["cases"][model][key]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_f64().unwrap())
+                .collect::<Vec<_>>()
+        };
+        let req = |y: Vec<f64>| PredictionRequest {
+            y,
+            x: vec![0.5],
+            p: vec![0.5],
+            t: None,
+            t0: None,
+            n0: None,
+            means: None,
+            ru: Some(RuConfig {
+                nsamples: 5,
+                seed: 0x5eed_c0de,
+            }),
+        };
+        let finite = |r: &FitResult| {
+            r.theta_samples
+                .as_ref()
+                .unwrap()
+                .iter()
+                .flatten()
+                .all(|v| v.is_finite())
+        };
+
+        let ny = vec_at("norm_p1", "dataset");
+        let nt = vec_at("norm_p1", "t");
+        let n1 = predict_norm_p1(&NormalP1::new(nt.clone(), 0.2, 1.0), &req(ny.clone()));
+        let n4 = predict_norm_p1(&NormalP1::new(nt, 0.2, 4.0), &req(ny));
+        assert_eq!(n1.theta_samples, n4.theta_samples);
+
+        let gy = vec_at("gev_p1", "dataset");
+        let gt = vec_at("gev_p1", "t");
+        let g1 = predict_gev_p1(
+            &GenExtremeP1::new(gt.clone(), 1.0, 1.0),
+            &req(gy.clone()),
+            &[0.0, 0.0, 1.0, 0.0],
+            0.01,
+        );
+        let g4 = predict_gev_p1(
+            &GenExtremeP1::new(gt, 1.0, 4.0),
+            &req(gy),
+            &[0.0, 0.0, 1.0, 0.0],
+            0.01,
+        );
+        assert!(finite(&g1));
+        assert_eq!(g1.theta_samples, g4.theta_samples);
+
+        let hy = vec_at("gev_p12", "dataset");
+        let ht1 = vec_at("gev_p12", "t1");
+        let ht2 = vec_at("gev_p12", "t2");
+        let h1 = predict_gev_p12(
+            &GenExtremeP12::new(ht1.clone(), ht2.clone(), 0.1, 0.2, 1.0, 2.0),
+            &req(hy.clone()),
+            &[0.0, 0.0, 0.0, 0.0, 0.0],
+            0.01,
+        );
+        let h4 = predict_gev_p12(
+            &GenExtremeP12::new(ht1, ht2, 0.1, 0.2, 4.0, 5.0),
+            &req(hy),
+            &[0.0, 0.0, 0.0, 0.0, 0.0],
+            0.01,
+        );
+        assert!(finite(&h1));
+        assert_eq!(h1.theta_samples, h4.theta_samples);
+    }
+
+    #[test]
     fn predictor_theta_samples_do_not_depend_on_prediction_point() {
         use crate::models::NormalP1;
         let t: Vec<f64> = (0..12).map(|i| i as f64 / 11.0).collect();
