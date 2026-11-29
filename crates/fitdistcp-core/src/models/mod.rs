@@ -373,6 +373,7 @@ pub mod norm_p1;
 pub mod weibull;
 
 pub use expon::Exponential;
+pub use extended::{InvGamma, InvGauss, LnormDmgs, NormDmgs};
 pub use gamma::{Gamma, GammaScale};
 pub use genextreme::GenExtreme;
 pub use genextreme_p1::GenExtremeP1;

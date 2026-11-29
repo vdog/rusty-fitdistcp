@@ -42,6 +42,7 @@
 //! When the predictor is absent the model degenerates to a constant location.
 
 use crate::dmgs::DmgsModel;
+use crate::models::extended::{InvGamma, InvGauss, LnormDmgs, NormDmgs};
 use crate::models::{
     Exponential, Gamma, GammaScale, GenExtreme, GenExtremeP1, GenExtremeP12, GenPareto, Gumbel,
     LogNormal, Normal, NormalP1, Weibull,
@@ -1516,6 +1517,196 @@ fn gamma_density_second_scale(x: f64, v1: f64, v2: f64) -> (f64, f64, f64) {
         x * (e28 / e24 + v1 * v2.powf(v1 - e21) * e20 * e4 - v2.powf(e4 - e22) * e2 * e6) * e13
             / e14;
     (d11, d12, d22)
+}
+
+// --- R2 assigned families ---------------------------------------------------
+
+fn density_derivs_from_log_density(f: f64, l1: [f64; 2], l2: [f64; 4]) -> (Vec<f64>, Vec<f64>) {
+    (
+        vec![f * l1[0], f * l1[1]],
+        vec![
+            f * (l1[0] * l1[0] + l2[0]),
+            f * (l1[0] * l1[1] + l2[1]),
+            f * (l1[1] * l1[0] + l2[2]),
+            f * (l1[1] * l1[1] + l2[3]),
+        ],
+    )
+}
+
+impl DmgsModel for InvGamma {
+    fn pdf(&self, x: f64, params: &[f64]) -> f64 {
+        crate::models::extended::invgamma_logpdf(x, params[0], params[1]).exp()
+    }
+    fn cdf(&self, x: f64, params: &[f64]) -> f64 {
+        crate::models::extended::invgamma_cdf(x, params[0], params[1])
+    }
+    fn quantile(&self, p: f64, params: &[f64]) -> f64 {
+        crate::models::extended::invgamma_quantile(p, params[0], params[1])
+    }
+    fn log_prior_slope(&self, params: &[f64]) -> Vec<f64> {
+        // Reference qinvgamma_cp prior="type 1": pi(alpha,scale) ∝ 1/(alpha·scale).
+        vec![-1.0 / params[0], -1.0 / params[1]]
+    }
+    fn density_first_derivs(&self, params: &[f64], x: f64) -> Vec<f64> {
+        density_derivs_from_log_density(
+            self.pdf(x, params),
+            invgamma_log_density_first(x, params[0], params[1]),
+            invgamma_log_density_second(x, params[0], params[1]),
+        )
+        .0
+    }
+    fn density_second_derivs(&self, params: &[f64], x: f64) -> Vec<f64> {
+        density_derivs_from_log_density(
+            self.pdf(x, params),
+            invgamma_log_density_first(x, params[0], params[1]),
+            invgamma_log_density_second(x, params[0], params[1]),
+        )
+        .1
+    }
+    fn mean_derivs(&self, params: &[f64]) -> (f64, Vec<f64>, Vec<f64>) {
+        let a = params[0];
+        let b = params[1];
+        if a <= 1.0 {
+            return (f64::INFINITY, vec![0.0, 0.0], vec![0.0; 4]);
+        }
+        let am1 = a - 1.0;
+        let m = b / am1;
+        let dab = -1.0 / (am1 * am1);
+        (
+            m,
+            vec![-b / (am1 * am1), 1.0 / am1],
+            vec![2.0 * b / (am1 * am1 * am1), dab, dab, 0.0],
+        )
+    }
+}
+
+pub(crate) fn invgamma_log_density_first(x: f64, a: f64, b: f64) -> [f64; 2] {
+    [
+        b.ln() - crate::special::digamma(a) - x.ln(),
+        a / b - 1.0 / x,
+    ]
+}
+pub(crate) fn invgamma_log_density_second(_x: f64, a: f64, b: f64) -> [f64; 4] {
+    [-crate::special::trigamma(a), 1.0 / b, 1.0 / b, -a / (b * b)]
+}
+
+impl DmgsModel for InvGauss {
+    fn pdf(&self, x: f64, params: &[f64]) -> f64 {
+        crate::models::extended::invgauss_logpdf(x, params[0], params[1]).exp()
+    }
+    fn cdf(&self, x: f64, params: &[f64]) -> f64 {
+        crate::models::extended::invgauss_cdf(x, params[0], params[1])
+    }
+    fn quantile(&self, p: f64, params: &[f64]) -> f64 {
+        crate::models::extended::invgauss_quantile(p, params[0], params[1])
+    }
+    fn log_prior_slope(&self, params: &[f64]) -> Vec<f64> {
+        // Reference qinvgauss_cp prior="type 1" uses c(-1/mu, -1/shape).
+        vec![-1.0 / params[0], -1.0 / params[1]]
+    }
+    fn density_first_derivs(&self, params: &[f64], x: f64) -> Vec<f64> {
+        density_derivs_from_log_density(
+            self.pdf(x, params),
+            invgauss_log_density_first(x, params[0], params[1]),
+            invgauss_log_density_second(x, params[0], params[1]),
+        )
+        .0
+    }
+    fn density_second_derivs(&self, params: &[f64], x: f64) -> Vec<f64> {
+        density_derivs_from_log_density(
+            self.pdf(x, params),
+            invgauss_log_density_first(x, params[0], params[1]),
+            invgauss_log_density_second(x, params[0], params[1]),
+        )
+        .1
+    }
+    fn mean_derivs(&self, params: &[f64]) -> (f64, Vec<f64>, Vec<f64>) {
+        (params[0], vec![1.0, 0.0], vec![0.0; 4])
+    }
+}
+
+pub(crate) fn invgauss_log_density_first(x: f64, mu: f64, lambda: f64) -> [f64; 2] {
+    let d = x - mu;
+    [
+        lambda * d / (mu * mu * mu),
+        0.5 / lambda - d * d / (2.0 * mu * mu * x),
+    ]
+}
+pub(crate) fn invgauss_log_density_second(x: f64, mu: f64, lambda: f64) -> [f64; 4] {
+    let mu2 = mu * mu;
+    let mu3 = mu2 * mu;
+    [
+        lambda * (2.0 * mu - 3.0 * x) / (mu3 * mu),
+        (x - mu) / mu3,
+        (x - mu) / mu3,
+        -0.5 / (lambda * lambda),
+    ]
+}
+
+impl DmgsModel for NormDmgs {
+    fn pdf(&self, x: f64, params: &[f64]) -> f64 {
+        Normal::pdf(&Normal, x, params[0], params[1])
+    }
+    fn cdf(&self, x: f64, params: &[f64]) -> f64 {
+        Normal::cdf(&Normal, x, params[0], params[1])
+    }
+    fn quantile(&self, p: f64, params: &[f64]) -> f64 {
+        Normal::quantile(&Normal, p, params[0], params[1])
+    }
+    fn log_prior_slope(&self, params: &[f64]) -> Vec<f64> {
+        <Normal as DmgsModel>::log_prior_slope(&Normal, params)
+    }
+    fn density_first_derivs(&self, params: &[f64], x: f64) -> Vec<f64> {
+        <Normal as DmgsModel>::density_first_derivs(&Normal, params, x)
+    }
+    fn density_second_derivs(&self, params: &[f64], x: f64) -> Vec<f64> {
+        <Normal as DmgsModel>::density_second_derivs(&Normal, params, x)
+    }
+    fn cdf_first_derivs(&self, params: &[f64], x: f64) -> Vec<f64> {
+        <Normal as DmgsModel>::cdf_first_derivs(&Normal, params, x)
+    }
+    fn cdf_second_derivs(&self, params: &[f64], x: f64) -> Vec<f64> {
+        <Normal as DmgsModel>::cdf_second_derivs(&Normal, params, x)
+    }
+    fn mean_derivs(&self, params: &[f64]) -> (f64, Vec<f64>, Vec<f64>) {
+        <Normal as DmgsModel>::mean_derivs(&Normal, params)
+    }
+}
+
+impl DmgsModel for LnormDmgs {
+    fn pdf(&self, x: f64, params: &[f64]) -> f64 {
+        LogNormal::pdf(&LogNormal, x, params[0], params[1])
+    }
+    fn cdf(&self, x: f64, params: &[f64]) -> f64 {
+        LogNormal::cdf(&LogNormal, x, params[0], params[1])
+    }
+    fn quantile(&self, p: f64, params: &[f64]) -> f64 {
+        LogNormal::quantile(&LogNormal, p, params[0], params[1])
+    }
+    fn log_prior_slope(&self, params: &[f64]) -> Vec<f64> {
+        <LogNormal as DmgsModel>::log_prior_slope(&LogNormal, params)
+    }
+    fn density_first_derivs(&self, params: &[f64], x: f64) -> Vec<f64> {
+        <LogNormal as DmgsModel>::density_first_derivs(&LogNormal, params, x)
+    }
+    fn density_second_derivs(&self, params: &[f64], x: f64) -> Vec<f64> {
+        <LogNormal as DmgsModel>::density_second_derivs(&LogNormal, params, x)
+    }
+    fn cdf_first_derivs(&self, params: &[f64], x: f64) -> Vec<f64> {
+        <LogNormal as DmgsModel>::cdf_first_derivs(&LogNormal, params, x)
+    }
+    fn cdf_second_derivs(&self, params: &[f64], x: f64) -> Vec<f64> {
+        <LogNormal as DmgsModel>::cdf_second_derivs(&LogNormal, params, x)
+    }
+    fn mean_derivs(&self, params: &[f64]) -> (f64, Vec<f64>, Vec<f64>) {
+        // Reference lnorm_dmgs_means has meand2[2,2] = sigma²·m (without the
+        // additional +m term in the mathematically exact second derivative).
+        let mu = params[0];
+        let sigma = params[1];
+        let s2 = sigma * sigma;
+        let m = (mu + 0.5 * s2).exp();
+        (m, vec![m, m * sigma], vec![m, m * sigma, m * sigma, m * s2])
+    }
 }
 
 // --- expon ------------------------------------------------------------------
