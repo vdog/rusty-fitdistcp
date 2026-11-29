@@ -107,6 +107,11 @@ pub struct FitResult {
     /// MLE predictive mean (`ml_mean`), reference `*_means`.
     pub ml_mean: f64,
     /// CP (calibrated-prior) predictive mean (`cp_mean`), reference `*_means`.
+    ///
+    /// The reference log-normal API returns the string `"no analytic expression"`
+    /// for this field; because the Rust API is numeric, that sentinel is `NaN`.
+    /// The exponential value `sum(y) / (n - 1)` is the reference `rh_mean`, not
+    /// merely the unbiased ML mean.
     pub cp_mean: f64,
     /// WAIC variant 1, the 3-vector `[lppd, -pwaic1, sum]` (reference
     /// `make_waic`). `None` when WAIC was not requested.
@@ -211,6 +216,22 @@ pub enum AnalyticModel {
     Expon,
 }
 
+fn closed_form_mle<M: crate::models::Derivatives>(
+    model: &M,
+    y: &[f64],
+    init: &[f64],
+    params: Vec<f64>,
+) -> crate::api::MleFit {
+    if params.iter().all(|v| v.is_finite())
+        && model.valid_params_for(&params, y)
+        && model.loglik(&params, y).is_finite()
+    {
+        crate::mle::fit_at_params(model, y, params)
+    } else {
+        crate::mle::fit(model, y, init)
+    }
+}
+
 /// Fit a closed-form model and build the CP prediction result using the
 /// **exact analytic** CP quantiles (Phase 1, Issue 1).
 ///
@@ -219,11 +240,13 @@ pub enum AnalyticModel {
 /// MLE, then replaces the DMGS CP quantiles with the reference's exact analytic
 /// formula for `norm` / `lnorm` / `expon` (see [`crate::analytic_cp`]).
 ///
-/// The CP **density** (`cp_pdf`) and the MLE/CP predictive means still come from
-/// the DMGS expansion, matching the reference's `dnormsub`/`dexpsub`/
-/// `dlnormsub` construction (the reference's analytic CP is a quantile formula;
-/// its CP density is the DMGS-corrected density). Only the CP **quantiles** are
-/// swapped for the exact analytic values, which is the defect Issue 1 fixes.
+/// The CP **density** (`cp_pdf`) still comes from the DMGS expansion, matching
+/// the reference's `dnormsub`/`dexpsub`/`dlnormsub` construction (the
+/// reference's analytic CP is a quantile formula; its CP density is the
+/// DMGS-corrected density). The means use the reference's analytic values where
+/// available (`NaN` for log-normal's documented `"no analytic expression"`).
+/// Only the CP **quantiles** are swapped for the exact analytic values, which
+/// is the defect Issue 1 fixes.
 ///
 /// `use_dmgs` keeps the DMGS path available for the golden cross-check: when
 /// `true`, the CP quantiles are the DMGS values (the pre-Phase-1 behaviour);
@@ -240,7 +263,6 @@ pub fn predict_analytic(
     use_dmgs: bool,
 ) -> FitResult {
     use crate::dmgs::DmgsIntegrator;
-    use crate::mle::fit;
 
     // Fit the concrete model. The three closed-form models share the same
     // `FitResult` shape, so we build it once per model and only differ in the
@@ -248,7 +270,21 @@ pub fn predict_analytic(
     match model {
         AnalyticModel::Norm => {
             let m = crate::models::Normal;
-            let mle = fit(&m, &req.y, init);
+            let n = req.y.len() as f64;
+            let mu = req.y.iter().sum::<f64>() / n;
+            let constant = req.y.iter().all(|&v| v == req.y[0]);
+            let sigma = if constant {
+                // A constant sample has no finite normal scale MLE. Due to
+                // floating-point summation, the rounded mean need not equal
+                // the repeated input exactly, so direct residual evaluation
+                // can manufacture a tiny positive scale. Keep the degenerate
+                // zero scale so the closed form is rejected instead of being
+                // reported as a converged fit.
+                0.0
+            } else {
+                (req.y.iter().map(|v| (v - mu) * (v - mu)).sum::<f64>() / n).sqrt()
+            };
+            let mle = closed_form_mle(&m, &req.y, init, vec![mu, sigma]);
             let integ = DmgsIntegrator::new(m);
             build_analytic_result(
                 &m,
@@ -257,11 +293,28 @@ pub fn predict_analytic(
                 req,
                 use_dmgs,
                 crate::analytic_cp::cp_quantiles_norm,
+                mle.ml_params[0],
             )
         }
         AnalyticModel::Lnorm => {
             let m = crate::models::LogNormal;
-            let mle = fit(&m, &req.y, init);
+            let n = req.y.len() as f64;
+            let mu = req.y.iter().map(|v| v.ln()).sum::<f64>() / n;
+            let constant = req.y.iter().all(|&v| v == req.y[0]);
+            let sigma = if constant {
+                0.0
+            } else {
+                (req.y
+                    .iter()
+                    .map(|v| {
+                        let d = v.ln() - mu;
+                        d * d
+                    })
+                    .sum::<f64>()
+                    / n)
+                    .sqrt()
+            };
+            let mle = closed_form_mle(&m, &req.y, init, vec![mu, sigma]);
             let integ = DmgsIntegrator::new(m);
             build_analytic_result(
                 &m,
@@ -270,11 +323,15 @@ pub fn predict_analytic(
                 req,
                 use_dmgs,
                 crate::analytic_cp::cp_quantiles_lnorm,
+                // Reference `035a_lnorm.R`: `rh_mean = "no analytic expression"`.
+                // `NaN` is the numeric Rust/Python representation of that sentinel.
+                f64::NAN,
             )
         }
         AnalyticModel::Expon => {
             let m = crate::models::Exponential;
-            let mle = fit(&m, &req.y, init);
+            let rate = req.y.len() as f64 / req.y.iter().sum::<f64>();
+            let mle = closed_form_mle(&m, &req.y, init, vec![rate]);
             let integ = DmgsIntegrator::new(m);
             build_analytic_result(
                 &m,
@@ -283,6 +340,8 @@ pub fn predict_analytic(
                 req,
                 use_dmgs,
                 crate::analytic_cp::cp_quantiles_expon,
+                // Reference `010a_exp.R`: `rh_mean = sumx / (nx - 1)`.
+                req.y.iter().sum::<f64>() / (req.y.len() as f64 - 1.0),
             )
         }
     }
@@ -298,6 +357,7 @@ fn build_analytic_result<M, F>(
     req: &PredictionRequest,
     use_dmgs: bool,
     analytic_q: F,
+    cp_mean: f64,
 ) -> FitResult
 where
     M: crate::dmgs::DmgsModel + Copy + Sync,
@@ -328,7 +388,10 @@ where
     };
 
     let maic = mle.loglik - mle.n_params as f64;
-    let (ml_mean, cp_mean) = integ.cp_mean(&mle.ml_params, &req.y);
+    // The analytic predictive means are closed-form (or, for lnorm, have no
+    // analytic expression in the reference). Computing them through the DMGS
+    // expansion dominated the ppf/rvs runtime without affecting any quantile.
+    let ml_mean = model.mean_derivs(&mle.ml_params).0;
 
     FitResult {
         ml_pdf,
@@ -580,6 +643,18 @@ pub fn predict_gev(
 
         (cp_d, cp_q)
     };
+
+    // A CP output that is non-finite is not a usable predictive fit even when
+    // the MLE parameters themselves pass the degeneracy guard. Keep the
+    // reference-matching NaN output, but expose the failure explicitly instead
+    // of returning an unflagged NaN (Issue #7 item 2).
+    // Infinite output can be mathematically valid at an unbounded GEV endpoint
+    // (for example the p = 1 quantile is +inf when shape > 0) and must not
+    // condemn an otherwise valid fit. NaN output, by contrast, indicates that
+    // the predictive calculation failed.
+    let degenerate_fit = degenerate_fit
+        || cp_quantiles.iter().any(|v| v.is_nan())
+        || cp_pdf.iter().any(|v| v.is_nan());
 
     let maic = mle.loglik - mle.n_params as f64;
 
@@ -1527,6 +1602,80 @@ mod tests {
         assert!(GenPareto.revert2ml(31.0));
         assert!(GenPareto.revert2ml(30.5));
         assert!(!GenPareto.revert2ml(0.5));
+    }
+
+    #[test]
+    fn analytic_cp_means_match_reference_sentinels() {
+        let y = vec![0.5, 1.2, 0.3, 2.1, 0.9, 1.7, 0.4, 1.1, 0.8, 1.5];
+        let req = PredictionRequest {
+            y: y.clone(),
+            x: vec![1.0],
+            p: vec![0.5, 0.9],
+            t: None,
+            t0: None,
+            n0: None,
+            means: None,
+        };
+        let ln = predict_analytic(AnalyticModel::Lnorm, &req, &[0.0, 1.0], false);
+        assert!(
+            ln.cp_mean.is_nan(),
+            "lnorm cp_mean must encode the reference's no-analytic-expression sentinel"
+        );
+        let ex = predict_analytic(AnalyticModel::Expon, &req, &[1.0], false);
+        let expected_ex = y.iter().sum::<f64>() / (y.len() as f64 - 1.0);
+        assert!(
+            (ex.cp_mean - expected_ex).abs() < 1e-14,
+            "expon cp_mean {} != reference rh_mean {}",
+            ex.cp_mean,
+            expected_ex
+        );
+    }
+
+    #[test]
+    fn constant_normal_sample_is_not_reported_as_converged() {
+        let req = PredictionRequest {
+            y: vec![0.1; 10],
+            x: vec![0.1],
+            p: vec![0.5, 0.9],
+            t: None,
+            t0: None,
+            n0: None,
+            means: None,
+        };
+        let r = predict_analytic(AnalyticModel::Norm, &req, &[0.0, 1.0], false);
+        assert!(
+            !r.convergence.is_converged(),
+            "constant sample incorrectly converged: {:?}",
+            r.ml_params
+        );
+    }
+
+    #[test]
+    fn gev_unbounded_endpoint_infinite_quantile_is_not_degenerate() {
+        // A positive-shape GEV has no finite upper endpoint, so the p=1
+        // predictive quantile is legitimately infinite rather than a fit failure.
+        let shape = 1.2;
+        let probs: Vec<f64> = (1..100).map(|i| i as f64 / 100.0).collect();
+        let y: Vec<f64> = probs
+            .iter()
+            .map(|&p| crate::models::GenExtreme.quantile(p, 1.0, 0.7, shape))
+            .collect();
+        let req = PredictionRequest {
+            x: vec![1.0],
+            p: vec![0.5, 1.0],
+            y,
+            t: None,
+            t0: None,
+            n0: None,
+            means: None,
+        };
+        let r = predict_gev(crate::models::GenExtreme, &req, &[1.0, 0.7, 0.1], 1e-4);
+        assert!(r.ml_params[2] > 0.0, "fit shape {:?}", r.ml_params);
+        assert!(r.cp_quantiles[1].is_infinite());
+        assert!(
+            !r.degenerate_fit,
+            "endpoint infinity incorrectly marked degenerate"
+        );
     }
 
     // --- Phase 6 (Issue 6): genextreme_p12 ----------------------------------

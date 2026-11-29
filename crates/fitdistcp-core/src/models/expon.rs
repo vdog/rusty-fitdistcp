@@ -72,6 +72,10 @@ impl Derivatives for Exponential {
         1
     }
 
+    fn valid_params(&self, params: &[f64]) -> bool {
+        params.len() == 1 && params[0].is_finite() && params[0] > 0.0
+    }
+
     /// The exponential has a one-parameter, strictly concave likelihood with a
     /// closed-form MLE (`rate = n / Σy`), so the multi-start + Nelder–Mead
     /// polish is wasted work (Issue 2 re-check, item F1).

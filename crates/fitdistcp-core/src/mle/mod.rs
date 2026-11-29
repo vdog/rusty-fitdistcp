@@ -76,6 +76,23 @@ impl Default for MleConfig {
     }
 }
 
+/// Build an [`MleFit`] at an analytically known optimum.
+///
+/// This is used by the closed-form normal/log-normal/exponential predictive
+/// paths. It still evaluates the log-likelihood and observed information so the
+/// returned object has the same diagnostics as an optimizer-produced fit.
+pub fn fit_at_params<M: Derivatives>(model: &M, y: &[f64], params: Vec<f64>) -> MleFit {
+    let valid = params.iter().all(|v| v.is_finite())
+        && model.valid_params_for(&params, y)
+        && model.loglik(&params, y).is_finite();
+    let convergence = if valid {
+        Convergence::Converged
+    } else {
+        Convergence::Failed
+    };
+    finalize(model, y, params.clone(), convergence, params)
+}
+
 /// Fit a model by maximum likelihood (§4.2).
 ///
 /// Runs BFGS with the analytic gradient [`Derivatives::score`]; if BFGS fails to
@@ -264,14 +281,23 @@ pub fn fit_with_config<M: Derivatives>(
             // rule: a "converged" spurious stationary point cannot win over a
             // better non-converged candidate, because the log-likelihood is the
             // primary key across the whole multi-start set.
-            a.loglik
-                .partial_cmp(&b.loglik)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| {
-                    let ac = a.convergence.is_converged() as u8;
-                    let bc = b.convergence.is_converged() as u8;
-                    ac.cmp(&bc)
-                })
+            let scale = 1.0 + a.loglik.abs().max(b.loglik.abs());
+            let ll_cmp = if (a.loglik - b.loglik).abs() <= 1e-12 * scale {
+                // f64 cannot distinguish improvements this small; treat them
+                // as the near-tie the selection contract describes so a
+                // formally converged candidate is preferred over a stalled
+                // polish at the same numerical optimum.
+                std::cmp::Ordering::Equal
+            } else {
+                a.loglik
+                    .partial_cmp(&b.loglik)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            };
+            ll_cmp.then_with(|| {
+                let ac = a.convergence.is_converged() as u8;
+                let bc = b.convergence.is_converged() as u8;
+                ac.cmp(&bc)
+            })
         }) {
         (best.params, best.convergence, best.start)
     } else {
@@ -459,8 +485,17 @@ fn relative_param_change(delta: &DVector<f64>, theta: &DVector<f64>) -> f64 {
 fn bfgs<M: Derivatives>(model: &M, y: &[f64], init: &[f64], cfg: &MleConfig) -> OptResult {
     let p = model.n_params();
     let mut theta = DVector::from_column_slice(init);
-    let mut f = model.loglik(init, y);
-    let mut g = DVector::from_vec(model.score(init, y));
+    // BFGS is a minimization algorithm; maximize the log-likelihood by
+    // minimizing its negative. The score sign flips accordingly. (The previous
+    // ascent-looking call sites still consume `model.loglik` directly.)
+    let mut f = -model.loglik(init, y);
+    let mut g = DVector::from_vec(
+        model
+            .score(init, y)
+            .into_iter()
+            .map(|v| -v)
+            .collect::<Vec<_>>(),
+    );
 
     if !f.is_finite() || g.iter().any(|v| !v.is_finite()) {
         return OptResult {
@@ -501,10 +536,19 @@ fn bfgs<M: Derivatives>(model: &M, y: &[f64], init: &[f64], cfg: &MleConfig) -> 
             d = -(&h_inv * &g);
             gd = g.dot(&d);
             if gd >= 0.0 || d.iter().any(|v| !v.is_finite()) {
-                // Still not a descent direction: stop as stalled.
+                // At f64 resolution the inverse-Hessian approximation can lose
+                // positive-definiteness while the remaining gradient is already
+                // at the floating-point noise floor. That is a converged fit,
+                // not a genuine stall.
+                let noise_floor = cfg.grad_tol.max(1e-6);
+                let convergence = if relative_grad_norm(&g, f) <= noise_floor {
+                    Convergence::Converged
+                } else {
+                    Convergence::Stalled
+                };
                 return OptResult {
                     params: theta.as_slice().to_vec(),
-                    convergence: Convergence::Stalled,
+                    convergence,
                 };
             }
         }
@@ -513,10 +557,22 @@ fn bfgs<M: Derivatives>(model: &M, y: &[f64], init: &[f64], cfg: &MleConfig) -> 
         let (alpha, f_new, g_new) = match wolfe_line_search(model, y, &theta, f, &d, gd, cfg) {
             Some(res) => res,
             None => {
+                // At the bottom of the likelihood valley the remaining gradient can
+                // still be nonzero while the objective cannot resolve any further
+                // improvement in f64. The strict `grad_tol` is tighter than that
+                // floating-point resolution for small positive log-likelihoods,
+                // so use the scipy-BFGS-scale noise floor here (1e-6) rather than
+                // reporting a spurious stall.
+                let noise_floor = cfg.grad_tol.max(1e-6);
+                let convergence = if relative_grad_norm(&g, f) <= noise_floor {
+                    Convergence::Converged
+                } else {
+                    Convergence::Stalled
+                };
                 return OptResult {
                     params: theta.as_slice().to_vec(),
-                    convergence: Convergence::Stalled,
-                }
+                    convergence,
+                };
             }
         };
         let theta_new = &theta + alpha * &d;
@@ -530,7 +586,7 @@ fn bfgs<M: Derivatives>(model: &M, y: &[f64], init: &[f64], cfg: &MleConfig) -> 
         if sy > 1e-12 {
             let rho = 1.0 / sy;
             let i = DMatrix::<f64>::identity(p, p);
-            let v = &i - rho * (&yk * s.transpose());
+            let v = &i - rho * (&s * yk.transpose());
             h_inv = &v * &h_inv * v.transpose() + rho * (&s * s.transpose());
         }
 
@@ -604,9 +660,15 @@ fn wolfe_line_search<M: Derivatives>(
     let mut alpha = 1.0;
     for _ in 0..cfg.max_line_search {
         let theta_new = theta + alpha * d;
-        let f_new = model.loglik(theta_new.as_slice(), y);
+        let f_new = -model.loglik(theta_new.as_slice(), y);
         if f_new.is_finite() && f_new <= f + cfg.line_search_c * alpha * gd {
-            let g_new = DVector::from_vec(model.score(theta_new.as_slice(), y));
+            let g_new = DVector::from_vec(
+                model
+                    .score(theta_new.as_slice(), y)
+                    .into_iter()
+                    .map(|v| -v)
+                    .collect::<Vec<_>>(),
+            );
             if g_new.iter().any(|v| !v.is_finite()) {
                 return None;
             }
@@ -1285,16 +1347,12 @@ mod tests {
             "norm_p1 should skip multi-start"
         );
 
-        // Ridge / spurious-stationary-point models: keep the robust path.
-        //
-        // `lnorm` is deliberately in this group: although it is an "analytic"
-        // model, its likelihood has a spurious large-`meanlog` stationary point
-        // that the caller's `init` BFGS can reach, so it needs the multi-start
-        // (see the note in `models/lnorm.rs`).
         assert!(
-            LogNormal.needs_multistart(),
-            "lnorm must keep multi-start (spurious large-scale optimum)"
+            !LogNormal.needs_multistart(),
+            "lnorm should skip multi-start with the corrected BFGS"
         );
+
+        // Ridge / spurious-stationary-point models: keep the robust path.
         assert!(
             GenExtreme.needs_multistart(),
             "genextreme must keep multi-start"
@@ -1316,5 +1374,12 @@ mod tests {
         // regressing the short-record fix.
         assert!(GaussianNumerical.needs_multistart());
         assert!(Gaussian.needs_multistart());
+    }
+
+    #[test]
+    fn fit_at_params_rejects_invalid_closed_form_parameters() {
+        let y = vec![0.1; 10];
+        let fit = fit_at_params(&crate::models::Normal, &y, vec![0.1, 0.0]);
+        assert_eq!(fit.convergence, Convergence::Failed);
     }
 }

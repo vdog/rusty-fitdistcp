@@ -546,12 +546,24 @@ fn put_logscores<'py>(py: Python<'py>, d: &Bound<'py, PyDict>, r: &FitResult) ->
     Ok(())
 }
 
+/// Insert the fit diagnostic flags the R API exposes but the reference-named
+/// Python dicts previously omitted (Issue #7 item 3).
+fn put_fit_flags(d: &Bound<'_, PyDict>, r: &FitResult) -> PyResult<()> {
+    d.set_item("cp_monotone_clamped", r.cp_monotone_clamped)?;
+    d.set_item("degenerate_fit", r.degenerate_fit)?;
+    d.set_item("unsupported_record", r.unsupported_record)?;
+    Ok(())
+}
+
 /// Build the reference `ppf` return dict for a homogeneous (non-predictor) model.
 ///
 /// Keys (reference `norm.py`/`expon.py`/`gumbel.py`/...):
 /// `ml_params, ml_value, standard_errors, ml_quantiles, cp_quantiles,
 /// ru_quantiles, maic, waic1, waic2, ml_oos_logscore, cp_oos_logscore,
 /// ml_mean, cp_mean, cp_method`.
+///
+/// For log-normal `cp_mean` is `NaN`, matching the reference R sentinel
+/// `"no analytic expression"` in numeric form.
 #[allow(clippy::too_many_arguments)]
 fn ref_ppf_dict<'py, M: DmgsModel + Clone + Sync>(
     py: Python<'py>,
@@ -574,6 +586,7 @@ fn ref_ppf_dict<'py, M: DmgsModel + Clone + Sync>(
     d.set_item("ml_mean", r.ml_mean)?;
     d.set_item("cp_mean", r.cp_mean)?;
     d.set_item("cp_method", cp_method)?;
+    put_fit_flags(&d, r)?;
     Ok(d)
 }
 
@@ -590,6 +603,7 @@ fn ref_pdf_dict<'py>(
     put_arr(py, &d, "cp_pdf", r.cp_pdf.clone())?;
     d.set_item("ru_pdf", RU_NOT_SELECTED)?;
     d.set_item("cp_method", cp_method)?;
+    put_fit_flags(&d, r)?;
     Ok(d)
 }
 
@@ -608,6 +622,7 @@ fn ref_cdf_dict<'py>(
     put_arr(py, &d, "cp_cdf", cp_cdf)?;
     d.set_item("ru_cdf", RU_NOT_SELECTED)?;
     d.set_item("cp_method", cp_method)?;
+    put_fit_flags(&d, r)?;
     Ok(d)
 }
 
@@ -624,6 +639,7 @@ fn ref_rvs_dict<'py>(
     put_arr(py, &d, "cp_deviates", r.cp_quantiles.clone())?;
     d.set_item("ru_deviates", RU_NOT_SELECTED)?;
     d.set_item("cp_method", cp_method)?;
+    put_fit_flags(&d, r)?;
     Ok(d)
 }
 
@@ -649,7 +665,7 @@ fn ppf_norm_ref<'py>(
     let _ = (means, waicscores, logscores, ru, ru_nsamples);
     let x = x.as_slice()?.to_vec();
     let p = p.as_slice()?.to_vec();
-    let req = make_request(x.clone(), x.clone(), p, None, None, None, None);
+    let req = make_request(x.clone(), Vec::new(), p, None, None, None, None);
     let r = predict_analytic(AnalyticModel::Norm, &req, &[0.0, 1.0], false);
     let d = ref_ppf_dict(py, &r, Normal, &x, ANALYTIC_CPMETHOD)?;
     // norm-specific extras.
@@ -725,7 +741,7 @@ fn rvs_norm_ref<'py>(
         return Ok(d);
     }
     let p = rvs_uniform_probs(py, n)?;
-    let req = make_request(x.clone(), x, p, None, None, None, None);
+    let req = make_request(x.clone(), Vec::new(), p, None, None, None, None);
     let r = predict_analytic(AnalyticModel::Norm, &req, &[0.0, 1.0], false);
     ref_rvs_dict(py, &r, ANALYTIC_CPMETHOD)
 }
@@ -841,7 +857,7 @@ fn ppf_lnorm_ref<'py>(
     let _ = (means, waicscores, logscores, dmgs, ru, ru_nsamples);
     let x = x.as_slice()?.to_vec();
     let p = p.as_slice()?.to_vec();
-    let req = make_request(x.clone(), x.clone(), p, None, None, None, None);
+    let req = make_request(x.clone(), Vec::new(), p, None, None, None, None);
     let r = predict_analytic(AnalyticModel::Lnorm, &req, &[0.0, 1.0], false);
     ref_ppf_dict(py, &r, LogNormal, &x, ANALYTIC_CPMETHOD)
 }
@@ -912,7 +928,7 @@ fn rvs_lnorm_ref<'py>(
         return Ok(d);
     }
     let p = rvs_uniform_probs(py, n)?;
-    let req = make_request(x.clone(), x, p, None, None, None, None);
+    let req = make_request(x.clone(), Vec::new(), p, None, None, None, None);
     let r = predict_analytic(AnalyticModel::Lnorm, &req, &[0.0, 1.0], false);
     ref_rvs_dict(py, &r, ANALYTIC_CPMETHOD)
 }

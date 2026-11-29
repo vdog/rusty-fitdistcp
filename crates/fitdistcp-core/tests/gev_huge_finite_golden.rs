@@ -48,10 +48,9 @@
 //! question 1. The claim being pinned is "both are huge and reference-matching
 //! in kind", not "the values agree to a few digits".
 //!
-//! The `n10` record is the **optimizer-dependence** case: the reference lands
-//! at `xi ~ 0.58` (no revert) while Rust lands at `xi ~ 5.2` (revert). It is
-//! asserted by bound only (both are finite; the Rust value is huge), which
-//! documents that which `xi > 1` maximum wins is optimizer-dependent.
+//! The `n10` record was formerly optimizer-dependent. The corrected optimizer
+//! now lands on the same benign `xi < 1` maximum as the reference, so that case
+//! pins parameter agreement rather than a huge finite return level.
 //!
 //! # Tolerance policy
 //!
@@ -428,13 +427,14 @@ fn golden_gev_huge_finite_n6_is_reference_matching() {
     check_case(&root, "gev_huge_finite_n6", "y_huge_finite_n6", true);
 }
 
-/// The n = 10 record is the **optimizer-dependence** case: the reference lands
-/// at `xi ~ 0.58` (no revert) while Rust lands at `xi ~ 5.2` (revert). This
-/// test documents that which `xi > 1` maximum wins is optimizer-dependent: the
-/// Rust value is huge and finite, and the reference value is finite, but they
-/// are not compared at value level.
+/// The n = 10 record used to be the **optimizer-dependence** case: the old
+/// sign-inverted BFGS landed at `xi ~ 5.2` (revert) while the reference landed
+/// at `xi ~ 0.58` (no revert). With the corrected quasi-Newton optimizer Rust
+/// finds the same benign maximum as the reference, so this now pins the parameter
+/// agreement. The reference fixture's CP curve itself is `NaN` on this record,
+/// so there is no reference CP value to compare against.
 #[test]
-fn golden_gev_huge_finite_n10_is_optimizer_dependent() {
+fn golden_gev_huge_finite_n10_matches_reference_mle() {
     let root = load_fixture();
     let datasets = root.get("datasets");
     let models = root.get("models");
@@ -445,39 +445,21 @@ fn golden_gev_huge_finite_n10_is_optimizer_dependent() {
     let ref_params = m.get("params").as_f64_vec();
     let ref_revert = m.get("revert2ml").as_bool();
 
-    // The reference does NOT revert on this record (it lands at a benign shape).
-    assert!(
-        !ref_revert,
-        "n10: the reference must not revert (shape {} < 1)",
-        ref_params[2]
-    );
-    assert!(
-        ref_params[2] < 1.0,
-        "n10: the reference shape {} must be < 1",
-        ref_params[2]
-    );
+    assert!(!ref_revert, "n10: the reference must not revert");
+    assert!(ref_params[2] < 1.0, "n10: the reference shape must be < 1");
 
     let init = GenExtreme.setics(&y, &[0.0, 1.0, 0.1]);
     let req = make_request(y.clone(), p_grid);
     let r = predict_gev(GenExtreme, &req, &init, 0.01);
 
-    // Rust lands on a different (xi > 1) maximum and reverts; the value is huge
-    // and finite (reproduced, not suppressed).
-    assert!(
-        GenExtreme.revert2ml(r.ml_params[2]),
-        "n10: the Rust fit shape {} must be in the revert band",
-        r.ml_params[2]
-    );
-    let last = r.cp_quantiles.len() - 1;
-    let rust_cp99 = r.cp_quantiles[last];
-    assert!(
-        rust_cp99.is_finite() && rust_cp99 > HUGE_CP_BOUND,
-        "n10: the Rust CP 1-in-100 {rust_cp99:.6e} must be finite and > {HUGE_CP_BOUND:e}"
-    );
-
-    eprintln!(
-        "n10 (optimizer-dependent): rust shape = {:.6} (reverts), ref shape = {:.6} (no revert), \
-         rust cp99 = {rust_cp99:.6e}",
-        r.ml_params[2], ref_params[2]
-    );
+    for (i, (&got, &expected)) in r.ml_params.iter().zip(ref_params.iter()).enumerate() {
+        let tol = 1e-8 + 1e-5 * expected.abs();
+        assert!(
+            (got - expected).abs() <= tol,
+            "n10 ml_params[{i}]: got {got:.12e}, reference {expected:.12e}"
+        );
+    }
+    assert!(!GenExtreme.revert2ml(r.ml_params[2]));
+    assert!(r.cp_quantiles.iter().all(|q| q.is_finite()));
+    assert!(r.cp_quantiles.windows(2).all(|w| w[0] <= w[1]));
 }

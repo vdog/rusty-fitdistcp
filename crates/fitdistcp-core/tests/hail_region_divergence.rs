@@ -25,9 +25,11 @@
 //! non-zero years ("records of 2-7 points aren't fitted in practice"). The
 //! harness therefore skips regions with fewer than [`MIN_NON_ZERO_YEARS`] (`8`)
 //! non-zero years, so the pinned counts reflect the records actually fitted.
-//! The **unfiltered** (n >= 3) huge-finite count (192) is still reproduced by
-//! [`hail_region_unfiltered_huge_finite_count_is_192`] for the historical
-//! record.
+//! The **unfiltered** (n >= 3) huge-finite count is pinned by
+//! [`hail_region_unfiltered_huge_finite_count_is_264`]. It increased from the
+//! historical 192 to 264 because the corrected BFGS now reaches heavy-tail
+//! likelihood maxima that the previously mis-signed optimizer missed; those
+//! reference-matching `xi >= 1` fits revert to huge ML return levels.
 //!
 //! # What is measured
 //!
@@ -382,12 +384,15 @@ fn hail_region_divergences_are_recorded_and_finite() {
     );
 }
 
-/// Historical record (Issue #5): the **unfiltered** surrogate (n >= 3, the
-/// pre-Issue-#5 skip) produced 192 huge-finite regions. The filtered harness
-/// (`n >= MIN_NON_ZERO_YEARS`) pins 24. This test reproduces the 192 figure so
-/// the historical number stays reproducible and the before/after is auditable.
+/// Corrected-optimizer baseline (Issue #7): the **unfiltered** surrogate
+/// (`n >= 3`, the pre-Issue-#5 skip) produces 264 huge-finite regions. The
+/// historical 192 count was an artifact of the mis-signed BFGS update missing
+/// heavy-tail likelihood maxima. With the direction fixed, more short records
+/// reach reference-matching `xi >= 1` maxima; those fits revert to the ML
+/// quantile, whose extremely heavy tail is huge in both Rust and the reference.
+/// The filtered harness (`n >= MIN_NON_ZERO_YEARS`) pins 24.
 #[test]
-fn hail_region_unfiltered_huge_finite_count_is_192() {
+fn hail_region_unfiltered_huge_finite_count_is_264() {
     let regions = synthetic_hail_regions(SEED, N_REGIONS);
     let mut huge_finite = 0usize;
     let mut fitted = 0usize;
@@ -414,9 +419,9 @@ fn hail_region_unfiltered_huge_finite_count_is_192() {
     }
     println!("unfiltered (n >= 3): fitted = {fitted}, huge finite = {huge_finite}");
     assert_eq!(
-        huge_finite, 192,
-        "the unfiltered (n >= 3) huge-finite count must stay 192 (historical \
-         Issue #5 record); got {huge_finite} of {fitted}"
+        huge_finite, 264,
+        "the unfiltered (n >= 3) huge-finite count must stay at the corrected-optimizer \
+         baseline (264); got {huge_finite} of {fitted}"
     );
 }
 

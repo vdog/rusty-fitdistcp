@@ -189,7 +189,70 @@ pub fn erfc(x: f64) -> f64 {
 /// the analytic `norm_p1` CP path needs (W14).
 #[inline]
 pub fn inc_beta(x: f64, a: f64, b: f64) -> f64 {
-    special::Beta::inc_beta(x, a, b, ln_beta(a, b))
+    // Continued-fraction evaluation (the standard Numerical Recipes form).
+    // The `special` crate's AS 63 implementation stops at an absolute term
+    // size of 1e-15, which destroys relative accuracy when the incomplete
+    // beta value itself is a small Student-t tail probability.
+    if x <= 0.0 {
+        return 0.0;
+    }
+    if x >= 1.0 {
+        return 1.0;
+    }
+
+    fn betacf(a: f64, b: f64, x: f64) -> f64 {
+        const MAXIT: usize = 200;
+        const EPS: f64 = 3.0e-14;
+        const FPMIN: f64 = 1.0e-300;
+        let qab = a + b;
+        let qap = a + 1.0;
+        let qam = a - 1.0;
+        let mut c = 1.0;
+        let mut d = 1.0 - qab * x / qap;
+        if d.abs() < FPMIN {
+            d = FPMIN;
+        }
+        d = 1.0 / d;
+        let mut h = d;
+        for m in 1..=MAXIT {
+            let m2 = 2 * m;
+            let mf = m as f64;
+            let mut aa = mf * (b - mf) * x / ((qam + m2 as f64) * (a + m2 as f64));
+            d = 1.0 + aa * d;
+            if d.abs() < FPMIN {
+                d = FPMIN;
+            }
+            c = 1.0 + aa / c;
+            if c.abs() < FPMIN {
+                c = FPMIN;
+            }
+            d = 1.0 / d;
+            h *= d * c;
+            aa = -(a + mf) * (qab + mf) * x / ((a + m2 as f64) * (qap + m2 as f64));
+            d = 1.0 + aa * d;
+            if d.abs() < FPMIN {
+                d = FPMIN;
+            }
+            c = 1.0 + aa / c;
+            if c.abs() < FPMIN {
+                c = FPMIN;
+            }
+            d = 1.0 / d;
+            let del = d * c;
+            h *= del;
+            if (del - 1.0).abs() < EPS {
+                break;
+            }
+        }
+        h
+    }
+
+    let bt = (ln_gamma(a + b) - ln_gamma(a) - ln_gamma(b) + a * x.ln() + b * (1.0 - x).ln()).exp();
+    if x < (a + 1.0) / (a + b + 2.0) {
+        bt * betacf(a, b, x) / a
+    } else {
+        1.0 - bt * betacf(b, a, 1.0 - x) / b
+    }
 }
 
 /// The Student-t density `f(t; ν)` with `ν` degrees of freedom.
@@ -230,10 +293,12 @@ pub fn student_t_cdf(t: f64, nu: f64) -> f64 {
 
 /// The Student-t quantile `F^{-1}(p; ν)` with `ν` degrees of freedom.
 ///
-/// Computed by bisection on [`student_t_cdf`] over a bracket that widens until
-/// it contains the root. The reference uses R's `qt`; bisection to a relative
-/// tolerance of `1e-12` reproduces it to well within the §7.2 tolerance for the
-/// small `ν = nx - 2` values the `norm_p1` CP path uses.
+/// Computed by tail-aware Newton iteration on [`student_t_cdf`] from a
+/// Cornish-Fisher expansion, with bisection as a robust fallback. The Newton
+/// solve uses the smaller tail probability so probabilities close to one retain
+/// the precision of the input; the reference uses R's `qt`. This reproduces it
+/// to well within the §7.2 tolerance for the small `ν = nx - 2` values the
+/// `norm_p1` CP path uses.
 ///
 /// Used by the analytic `norm_p1` CP quantiles (the reference `qt`).
 pub fn student_t_quantile(p: f64, nu: f64) -> f64 {
@@ -246,10 +311,44 @@ pub fn student_t_quantile(p: f64, nu: f64) -> f64 {
     if p == 0.5 {
         return 0.0;
     }
-    // Symmetry: F(-t) = 1 - F(t). Solve for the **negative** root `s` with
-    // F(s) = min(p, 1-p) < 0.5, then reflect for the upper tail.
-    let target = p.min(1.0 - p);
-    // Bracket [lo, hi] with lo < s < 0; widen lo until F(lo) <= target.
+
+    // Newton solve from the accurate Cornish-Fisher expansion. The previous
+    // bisection-only implementation needed roughly 100 evaluations of the
+    // incomplete beta function per quantile and dominated the analytic
+    // norm/lnorm ppf runtime (Issue #7 item 5).
+    // Solve in whichever tail is smaller. For p near 1 the unreflected
+    // residual `F(t) - p` rounds to zero well below the true quantile, because
+    // both values are indistinguishable from 1 in f64; solving the small lower
+    // tail probability preserves the significant digits instead.
+    let upper = p > 0.5;
+    let target = if upper { 1.0 - p } else { p };
+    let z = crate::models::norm::standard_normal_quantile(target);
+    let z2 = z * z;
+    let mut t = z
+        + (z2 * z + z) / (4.0 * nu)
+        + (5.0 * z2 * z2 * z + 16.0 * z2 * z + 3.0 * z) / (96.0 * nu * nu);
+    let mut converged = false;
+    for _ in 0..32 {
+        let err = student_t_cdf(t, nu) - target;
+        let pdf = student_t_pdf(t, nu);
+        if !err.is_finite() || !pdf.is_finite() || pdf <= 0.0 {
+            break;
+        }
+        let step = err / pdf;
+        t -= step;
+        if err.abs() <= 1e-12 * target {
+            converged = true;
+            break;
+        }
+        if step == 0.0 {
+            break;
+        }
+    }
+    if converged && t.is_finite() {
+        return if upper { -t } else { t };
+    }
+
+    // Robust fallback: bisection on the CDF over a widening bracket.
     let mut lo = -1.0;
     while student_t_cdf(lo, nu) > target {
         lo *= 2.0;
@@ -513,6 +612,26 @@ mod tests {
     fn erfc_complements_erf() {
         for &x in &[-2.0_f64, -0.5, 0.0, 0.5, 2.0] {
             assert_close(erfc(x), 1.0 - erf(x), "erfc = 1 - erf");
+        }
+    }
+
+    #[test]
+    fn student_t_quantile_preserves_upper_tail_precision() {
+        // The exact complement of the f64 input p = 0.99999999 is
+        // 1.0000000050247593e-8. Values are scipy.stats.t.isf at that exact
+        // tail probability. Before tail reflection, the positive-side Newton
+        // residual lost those digits when F(t) rounded toward 1.
+        let p = 0.99999999_f64;
+        for (nu, expected) in [
+            (3.0, 4.795250687765641e2),
+            (8.0, 2.1892117901362077e1),
+            (20.0, 8.942883257157352),
+        ] {
+            let got = student_t_quantile(p, nu);
+            assert!(
+                (got / expected - 1.0).abs() < 1e-10,
+                "nu {nu}: got {got:.15e}, expected {expected:.15e}"
+            );
         }
     }
 }

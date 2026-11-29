@@ -76,15 +76,16 @@ impl Derivatives for LogNormal {
         2
     }
 
-    // NOTE (Issue 2 re-check, item F1): the log-normal is **not** opted out of
-    // the multi-start path, even though it is an "analytic" model. Unlike the
-    // normal, its likelihood has a *spurious* stationary point at a large
-    // `meanlog`/`sdlog` (the same class of point the Phase 3 fix targets for
-    // Weibull/Gumbel). From the caller's `init` the hand-rolled BFGS can
-    // converge to that point (e.g. `meanlog ~ 2.8e5` on the `fits_synthetic_data`
-    // record), and it is the Newton-from-start run inside the multi-start path
-    // that reaches the true optimum. So `lnorm` keeps the default
-    // `needs_multistart() == true`.
+    fn valid_params(&self, params: &[f64]) -> bool {
+        params.len() == 2 && params[0].is_finite() && params[1].is_finite() && params[1] > 0.0
+    }
+
+    /// With the corrected BFGS direction the spurious large-scale stationary
+    /// point is no longer attractive, so the log-normal can use the same
+    /// single-start fast path as the normal (Issue #7 item 5).
+    fn needs_multistart(&self) -> bool {
+        false
+    }
 
     fn score(&self, params: &[f64], y: &[f64]) -> Vec<f64> {
         let meanlog = params[0];
@@ -250,5 +251,13 @@ mod tests {
         let var = logs.iter().map(|&l| (l - mean).powi(2)).sum::<f64>() / n;
         assert_close(fit.ml_params[0], mean, "meanlog");
         assert_close(fit.ml_params[1], var.sqrt(), "sdlog");
+        // Regression coverage for the historically spurious large-parameter
+        // stationary point: the single-start corrected BFGS must still land on
+        // the O(1) data-scale optimum, not merely report convergence anywhere.
+        assert!(
+            fit.ml_params[0].abs() < 2.0 && fit.ml_params[1] < 2.0,
+            "single-start landed on a spurious large-parameter point: {:?}",
+            fit.ml_params
+        );
     }
 }
