@@ -746,13 +746,12 @@ impl DmgsModel for GenExtremeP12 {
         loc + (sigma / shape) * ((-p.ln()).powf(-shape) - 1.0)
     }
     fn log_prior_slope(&self, _params: &[f64]) -> Vec<f64> {
-        // Right-Haar prior on the scale. The scale is `exp(beta2 + scale*t2)`, so
-        // the log-slope w.r.t. the log-scale intercept `beta2` (index 2) is `-1`
-        // and w.r.t. the log-scale slope `scale` (index 3) is `-t2` at the
-        // prediction point. The reference `lambdad_rhp` for the `_p12` model is
-        // the right-Haar prior on the (predictor-dependent) scale; we mirror the
-        // `_p1` convention with the log-scale intercept carrying `-1`.
-        vec![0.0, 0.0, -1.0, 0.0, 0.0]
+        // Reference citation: `fitdistcp/R/154a_gev_p12.R`, `qgev_p12_cp`,
+        // sets `lambdad_cp = matrix(0, 5)` before every `dmgs(...)` call.
+        // Unlike `gev_p1`, the scale is already
+        // parameterized as a log-linear predictor, so no right-Haar `1/sigma`
+        // term enters the DMGS correction.
+        vec![0.0; 5]
     }
 
     /// Analytic mean derivatives (reference `genextreme_p12_libs.py::gev_p12_means`).

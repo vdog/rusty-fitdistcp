@@ -52,6 +52,18 @@ impl Weibull {
 
     /// Density `f(y; shape, scale)` at a single point.
     pub fn pdf(&self, y: f64, shape: f64, scale: f64) -> f64 {
+        if y < 0.0 {
+            return 0.0;
+        }
+        if y == 0.0 {
+            if shape < 1.0 {
+                return f64::INFINITY;
+            }
+            if shape == 1.0 {
+                return 1.0 / scale;
+            }
+            return 0.0;
+        }
         self.logpdf(y, shape, scale).exp()
     }
 

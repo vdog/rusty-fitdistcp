@@ -130,6 +130,7 @@ fn realized_exceedance_rate(rng: &mut StdRng, n: usize) -> f64 {
             t0: None,
             n0: None,
             means: None,
+            ru: None,
         };
         let fit = predict_gev(
             GenExtreme,

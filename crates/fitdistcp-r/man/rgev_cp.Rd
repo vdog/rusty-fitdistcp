@@ -4,12 +4,17 @@
 \alias{rgev_cp}
 \title{GEV CP random deviates (reference \code{rgev_cp}).}
 \usage{
-rgev_cp(n, x)
+rgev_cp(n, x, rust = FALSE)
 }
 \arguments{
-\item{n}{Integer scalar: the number of random deviates to generate.}
+\item{n}{Integer scalar: the number of random deviates or posterior samples
+to generate.}
 
 \item{x}{Numeric vector of observations (the data the model is fitted to).}
+
+\item{rust}{Logical scalar. When \code{TRUE}, seeded ratio-of-uniforms posterior
+sampling populates the \verb{ru_*} return fields; when \code{FALSE} those fields keep
+the legacy \code{"rust not selected"} placeholder.}
 }
 \description{
 GEV CP random deviates (reference \code{rgev_cp}).

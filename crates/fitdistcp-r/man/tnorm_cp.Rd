@@ -2,15 +2,19 @@
 % Please edit documentation in R/extendr-wrappers.R
 \name{tnorm_cp}
 \alias{tnorm_cp}
-\title{Normal posterior theta samples (reference \code{tnorm_cp}; RUST — Phase 2).}
+\title{Normal posterior theta samples (reference \code{tnorm_cp}; RUST posterior sampling).}
 \usage{
-tnorm_cp(n, x)
+tnorm_cp(method, n, x)
 }
 \arguments{
-\item{n}{Integer scalar: the number of random deviates to generate.}
+\item{method}{Accepted by \code{tgev_cp} for signature compatibility with the
+reference package.}
+
+\item{n}{Integer scalar: the number of random deviates or posterior samples
+to generate.}
 
 \item{x}{Numeric vector of observations (the data the model is fitted to).}
 }
 \description{
-Normal posterior theta samples (reference \code{tnorm_cp}; RUST — Phase 2).
+Normal posterior theta samples (reference \code{tnorm_cp}; RUST posterior sampling).
 }

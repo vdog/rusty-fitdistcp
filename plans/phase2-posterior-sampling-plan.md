@@ -14,22 +14,22 @@ Scope: **plan only** — no code in this document's authoring step.
 > the "Notes" column. This file is the single source of truth for resuming an
 > interrupted run — do not rely on conversation history.
 
-**Last updated:** 2026-11-29T01:09Z (plan authored)
-**Current step:** S0 — not started
+**Last updated:** 2026-11-29T02:40Z
+**Current step:** complete
 
 | # | Subtask | Status | Notes |
 |---|---------|--------|-------|
-| S0 | Recon: pin the reference `rusampling` algorithm and the exact `t***_cp` / `ru_*` return shapes from the vendored reference | `[ ]` | |
-| S1 | Core: `PosteriorSampler` behind the `Integrator` trait (ratio-of-uniforms), seeded and deterministic | `[ ]` | |
-| S2 | Core: `ru_quantiles` / `ru_pdf` / `ru_cdf` / `ru_deviates` + `theta_samples` on `FitResult` | `[ ]` | |
-| S3 | Core: `t***_cp` theta-sample entry points for all 11 models | `[ ]` | |
-| S4 | R binding: replace `t_cp_list()` placeholder and `RUST_NOT_SELECTED` `ru_*` fields | `[ ]` | |
-| S5 | Python binding: replace `RU_NOT_SELECTED` and expose `ru_*` / theta samples | `[ ]` | |
-| S6 | Golden fixtures: `ru` and `t***_cp` vs. reference R `rusampling` | `[ ]` | |
-| S7 | `genextreme_p12` hardening: golden fixture + parity checks | `[ ]` | |
-| S8 | Docs: `README.md`, `INSTALL.md`, `TOLERANCE.md`, `tests/golden/README.md`, man pages | `[ ]` | |
-| S9 | Full CI-equivalent verification in the `dev` container | `[ ]` | |
-| S10 | Push branch, watch GitHub Actions green, open PR (GitHub MCP) | `[ ]` | |
+| S0 | Recon: pin the reference `rusampling` algorithm and the exact `t***_cp` / `ru_*` return shapes from the vendored reference | `[x]` | §4.1 appended |
+| S1 | Core: `PosteriorSampler` behind the `Integrator` trait (ratio-of-uniforms), seeded and deterministic | `[x]` | Dependency-free xorshift64*; unit tests cover repeatability, seed dependence, support, and posterior-centering |
+| S2 | Core: `ru_quantiles` / `ru_pdf` / `ru_cdf` / `ru_deviates` + `theta_samples` on `FitResult` | `[x]` | Additive optional fields; `ru = false` remains placeholder/None and existing fixtures were not regenerated |
+| S3 | Core: `t***_cp` theta-sample entry points for all 11 models | `[x]` | Includes centered sampling plus reference decentering for `norm_p1`, `gev_p1`, and `gev_p12` |
+| S4 | R binding: replace `t_cp_list()` placeholder and `RUST_NOT_SELECTED` `ru_*` fields | `[x]` | All 11 wrappers wired; placeholders retained when `rust = FALSE`; wrappers/man pages regenerated |
+| S5 | Python binding: replace `RU_NOT_SELECTED` and expose `ru_*` / theta samples | `[x]` | Reference-submodule `ru`/`ru_nsamples` arguments now execute sampling; placeholders retained when false |
+| S6 | Golden fixtures: `ru` and `t***_cp` vs. reference R `rusampling` | `[x]` | `ru_golden.json` covers all 11 models; compares MC output/summary statistics at documented tolerances |
+| S7 | `genextreme_p12` hardening: golden fixture + parity checks | `[x]` | Fixture/harness plus R/Python parity tests added. `models/genextreme_p12.rs` unchanged; the reference-matching flat CP-prior wiring in `dmgs/models.rs` was corrected so parity passes |
+| S8 | Docs: `README.md`, `INSTALL.md`, `TOLERANCE.md`, `tests/golden/README.md`, man pages | `[x]` | Runtime/docs updated; no remaining “deferred to Phase 2” wording outside historical plans |
+| S9 | Full CI-equivalent verification in the `dev` container | `[x]` | Native blueprint equivalents green: fmt, clippy, `cargo test --workspace`, R vendored crate check, R testthat (244 pass), Python maturin+pytest (142 pass, 1 skipped) |
+| S10 | Push branch, watch GitHub Actions green, open PR (GitHub MCP) | `[x]` | [PR #10](https://github.com/vdog/rusty-fitdistcp/pull/10) opened; Actions green; review findings handled |
 
 ---
 
@@ -213,6 +213,62 @@ taken from the vendored reference, before any code is written.
 
 **Verify:** §4.1 is filled in with file/line citations into the vendored
 reference, and the shapes match what the bindings already declare.
+
+
+### 4.1 Reference algorithm and return shapes (S0 recon)
+
+The reference does **not** implement its own sampler. `fitdistcp` v0.2.3 imports
+`rust::ru` (`tools/fitdistcp-ref/NAMESPACE:34`) and each `t***_cp` calls it with
+the model log-posterior, `n`, dimension `d`, and an initial point (examples:
+`030a_norm.R:287-296`, `060a_norm_p1.R:323-331`, `110a_gev.R:418-426`,
+`154a_gev_p12.R:533-542`). `rust::ru` is the R implementation in Paul
+Northrop's `rust` package (`ru_sampling.R:415-828`). The fitdistcp calls use the
+defaults: `trans = "none"`, `r = 1/2`, `rotate = TRUE` for `d > 1`,
+`ep = 0`, `a_algor = "optim"` + Nelder-Mead for `d > 1`, and
+`b_algor = "nlminb"`. The algorithm is:
+
+1. relocate the posterior mode to the origin (`ru_sampling.R:673-760`);
+2. estimate the Hessian of negative log posterior and use its inverse Cholesky
+   factor as a determinant-one rotation (`ru_sampling.R:714-758`);
+3. construct the generalized ratio-of-uniforms rectangle by optimizing
+   `rho[j] * f(rho)^(r/(d*r+1))` in each direction (`rust-internal.R:474-669`);
+4. draw `u ~ U(0,1)` and `v` uniformly in that rectangle, set
+   `rho = v/u^r`, and accept when `(d*r+1)*log(u) < log f(rho)`
+   (`ru_sampling.R:779-802`).
+
+Return shapes and definitions, from `030a_norm.R` (the pattern is repeated for
+the other models):
+
+- `theta_samples` is an R matrix with `n` rows and `d` parameter columns
+  (`th$sim_vals`); `t***_cp` returns `list(theta_samples = ...)`.
+- For `_p1`/`_p12`, sampling is done in the centered predictor parameterization
+  and the intercept columns are then decentered before returning:
+  `theta[,1] -= theta[,2]*mean(t)`, and for `_p12` also
+  `theta[,3] -= theta[,4]*mean(t2)` (`060a_norm_p1.R:326-331`,
+  `154a_gev_p12.R:535-542`).
+- `ru_pdf[j]` is the Monte Carlo mean of the model density at `y[j]` over the
+  theta samples (`030a_norm.R:165-180`).
+- `ru_cdf[j]` is the Monte Carlo mean of the model CDF at `y[j]`
+  (`030a_norm.R:203-220`).
+- `ru_deviates` in `r***_cp` has length `n`: one random draw is generated for
+  each row of `theta_samples` (`030a_norm.R:119-145`). The Rust port uses the
+  equivalent inverse-CDF transform with its seeded uniform stream.
+- `ru_quantiles` in `q***_cp` are empirical quantiles of `ru_deviates` at the
+  requested probabilities (`030a_norm.R:76-91`).
+- Reference defaults: `nrust = 100000` for `q***_cp`, `nrust = 1000` for
+  `d***_cp`/`p***_cp`; `r***_cp` uses `n` samples. `rust = FALSE` is the default
+  and the existing placeholder strings are retained in that case.
+- Reference R uses the global RNG through `rust::ru` and distribution random
+  generators. The port instead requires an explicit deterministic seed in core;
+  bindings use a fixed default seed so tests and fixtures are reproducible.
+
+Model posterior adjustments in the reference logf functions (the model
+log-likelihood plus the listed log-prior): normal/log-normal/Gumbel/GEV use
+`-log(scale)`; exponential uses `-log(rate)`; GPD uses `-log(scale)`; Weibull and
+gamma use `-log(shape)-log(scale)`; `gev_p1` uses `-log(scale)`; `norm_p1` and
+`gev_p12` use a flat adjustment (`060b_norm_p1_libs.R`, `150b_gev_p1_libs.R`,
+`154b_gev_p12_libs.R`). Gamma samples are generated in the reference
+`(shape, scale)` parameterization.
 
 ### S1 — Core: `PosteriorSampler` behind the `Integrator` trait
 
@@ -469,8 +525,8 @@ This section is updated at the end of each subtask. Status values:
 
 | Subtask | Title | Status | Last Updated (UTC) | Notes |
 |---|---|---|---|---|
-| S0 | Recon: reference `rusampling` + return shapes | Not Started | — | |
-| S1 | Core `PosteriorSampler` | Not Started | — | |
+| S0 | Recon: reference `rusampling` + return shapes | Complete | 2026-11-29T01:18Z | §4.1 appended |
+| S1 | Core `PosteriorSampler` | In Progress | 2026-11-29T01:18Z | |
 | S2 | Core `ru_*` on `FitResult` | Not Started | — | |
 | S3 | Core `t***_cp` theta samples | Not Started | — | |
 | S4 | R binding wiring | Not Started | — | |

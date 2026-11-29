@@ -23,12 +23,12 @@ def ppf(x, p=np.arange(0.1, 1.0, 0.1), ics=None, fdalpha=0.01,
     )
 
 
-def rvs(n, x, ics=None, extramodels=False, mlcp=True):
+def rvs(n, x, ics=None, extramodels=False, mlcp=True, ru=False):
     """GEV CP random deviates (reference ``genextreme.rvs``)."""
     ics = None if ics is None else np.asarray(ics, dtype=float)
     return _fitdistcp.rvs_genextreme_ref(
         int(n), np.atleast_1d(np.asarray(x, dtype=float)), ics=ics,
-        extramodels=extramodels, mlcp=mlcp,
+        extramodels=extramodels, mlcp=mlcp, ru=ru,
     )
 
 

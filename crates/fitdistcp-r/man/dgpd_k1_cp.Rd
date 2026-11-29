@@ -4,13 +4,20 @@
 \alias{dgpd_k1_cp}
 \title{GPD CP densities (reference \code{dgpd_k1_cp}).}
 \usage{
-dgpd_k1_cp(x, y)
+dgpd_k1_cp(x, y, rust = FALSE, nrust = 1000)
 }
 \arguments{
 \item{x}{Numeric vector of observations (the data the model is fitted to).}
 
 \item{y}{Numeric vector of prediction points at which the predictive
 density/CDF is evaluated.}
+
+\item{rust}{Logical scalar. When \code{TRUE}, seeded ratio-of-uniforms posterior
+sampling populates the \verb{ru_*} return fields; when \code{FALSE} those fields keep
+the legacy \code{"rust not selected"} placeholder.}
+
+\item{nrust}{Integer scalar: number of posterior samples used for the \verb{ru_*}
+Monte-Carlo predictive density, CDF, and quantiles.}
 }
 \description{
 GPD CP densities (reference \code{dgpd_k1_cp}).

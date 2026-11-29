@@ -46,6 +46,9 @@ impl LogNormal {
 
     /// Density `f(y; meanlog, sdlog)` at a single point.
     pub fn pdf(&self, y: f64, meanlog: f64, sdlog: f64) -> f64 {
+        if y <= 0.0 {
+            return 0.0;
+        }
         self.logpdf(y, meanlog, sdlog).exp()
     }
 

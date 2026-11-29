@@ -2,18 +2,19 @@
 % Please edit documentation in R/extendr-wrappers.R
 \name{tgev_cp}
 \alias{tgev_cp}
-\title{GEV posterior theta samples (reference \code{tgev_cp}; RUST — Phase 2).}
+\title{GEV posterior theta samples (reference \code{tgev_cp}; RUST posterior sampling).}
 \usage{
 tgev_cp(method, n, x)
 }
 \arguments{
-\item{method}{Placeholder argument accepted by \code{tgev_cp} for signature
-compatibility with the reference package (Phase 2).}
+\item{method}{Accepted by \code{tgev_cp} for signature compatibility with the
+reference package.}
 
-\item{n}{Integer scalar: the number of random deviates to generate.}
+\item{n}{Integer scalar: the number of random deviates or posterior samples
+to generate.}
 
 \item{x}{Numeric vector of observations (the data the model is fitted to).}
 }
 \description{
-GEV posterior theta samples (reference \code{tgev_cp}; RUST — Phase 2).
+GEV posterior theta samples (reference \code{tgev_cp}; RUST posterior sampling).
 }

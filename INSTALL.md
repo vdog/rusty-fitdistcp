@@ -217,9 +217,11 @@ The full pytest suite is **109 passed, 1 skipped**. The skip is the gamma
 wanders to a non-positive shape. It is documented and is not a binding
 regression.
 
-### `ru` / posterior sampling is a placeholder
+### `ru` / posterior sampling
 
-The `ru` argument is accepted but returns placeholder strings (e.g.
-`"ru not selected"`) and is disabled by default. Real ratio-of-uniforms posterior
-sampling is deferred to Phase 2. See the
-[root README](README.md:321) for the full list of deferred items.
+The `ru` / `rust` argument is disabled by default and continues to return the
+legacy placeholder strings (for example `"ru not selected"`). When enabled,
+seeded ratio-of-uniforms posterior sampling is performed by the Rust core and
+`ru_quantiles`, `ru_pdf`, `ru_cdf`, and `ru_deviates` are numeric. The fixed
+binding-level seed makes repeated calls deterministic; Monte Carlo error is
+controlled with `ru_nsamples` in Python or `nrust` in R.

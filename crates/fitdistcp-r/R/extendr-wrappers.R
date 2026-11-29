@@ -30,87 +30,87 @@ sum_values <- function(values) .Call(wrap__sum_values, values)
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-qnorm_cp <- function(x, p) .Call(wrap__qnorm_cp, x, p)
+qnorm_cp <- function(x, p, rust = FALSE, nrust = 100000) .Call(wrap__qnorm_cp, x, p, rust, nrust)
 
 #' Normal CP densities (reference `dnorm_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-dnorm_cp <- function(x, y) .Call(wrap__dnorm_cp, x, y)
+dnorm_cp <- function(x, y, rust = FALSE, nrust = 1000) .Call(wrap__dnorm_cp, x, y, rust, nrust)
 
 #' Normal CP CDFs (reference `pnorm_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-pnorm_cp <- function(x, y) .Call(wrap__pnorm_cp, x, y)
+pnorm_cp <- function(x, y, rust = FALSE, nrust = 1000) .Call(wrap__pnorm_cp, x, y, rust, nrust)
 
 #' Normal CP random deviates (reference `rnorm_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-rnorm_cp <- function(n, x) .Call(wrap__rnorm_cp, n, x)
+rnorm_cp <- function(n, x, rust = FALSE) .Call(wrap__rnorm_cp, n, x, rust)
 
-#' Normal posterior theta samples (reference `tnorm_cp`; RUST — Phase 2).
+#' Normal posterior theta samples (reference `tnorm_cp`; RUST posterior sampling).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-tnorm_cp <- function(n, x) .Call(wrap__tnorm_cp, n, x)
+tnorm_cp <- function(method, n, x) .Call(wrap__tnorm_cp, method, n, x)
 
 #' Normal-with-predictor CP quantiles (reference `qnorm_p1_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-qnorm_p1_cp <- function(x, t, t0, n0, p) .Call(wrap__qnorm_p1_cp, x, t, t0, n0, p)
+qnorm_p1_cp <- function(x, t, t0, n0, p, rust = FALSE, nrust = 100000) .Call(wrap__qnorm_p1_cp, x, t, t0, n0, p, rust, nrust)
 
 #' Normal-with-predictor CP densities (reference `dnorm_p1_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-dnorm_p1_cp <- function(x, t, t0, n0, y) .Call(wrap__dnorm_p1_cp, x, t, t0, n0, y)
+dnorm_p1_cp <- function(x, t, t0, n0, y, rust = FALSE, nrust = 1000) .Call(wrap__dnorm_p1_cp, x, t, t0, n0, y, rust, nrust)
 
 #' Normal-with-predictor CP CDFs (reference `pnorm_p1_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-pnorm_p1_cp <- function(x, t, t0, n0, y) .Call(wrap__pnorm_p1_cp, x, t, t0, n0, y)
+pnorm_p1_cp <- function(x, t, t0, n0, y, rust = FALSE, nrust = 1000) .Call(wrap__pnorm_p1_cp, x, t, t0, n0, y, rust, nrust)
 
 #' Normal-with-predictor CP random deviates (reference `rnorm_p1_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-rnorm_p1_cp <- function(n, x, t, t0, n0) .Call(wrap__rnorm_p1_cp, n, x, t, t0, n0)
+rnorm_p1_cp <- function(n, x, t, t0, n0, rust = FALSE) .Call(wrap__rnorm_p1_cp, n, x, t, t0, n0, rust)
 
-#' Normal-with-predictor posterior theta samples (reference `tnorm_p1_cp`; RUST — Phase 2).
+#' Normal-with-predictor posterior theta samples (reference `tnorm_p1_cp`; RUST posterior sampling).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-tnorm_p1_cp <- function(n, x, t, t0, n0) .Call(wrap__tnorm_p1_cp, n, x, t, t0, n0)
+tnorm_p1_cp <- function(n, x, t) .Call(wrap__tnorm_p1_cp, n, x, t)
 
 #' GEV CP quantiles (reference `qgev_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-qgev_cp <- function(x, p) .Call(wrap__qgev_cp, x, p)
+qgev_cp <- function(x, p, rust = FALSE, nrust = 100000) .Call(wrap__qgev_cp, x, p, rust, nrust)
 
 #' GEV CP densities (reference `dgev_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-dgev_cp <- function(x, y) .Call(wrap__dgev_cp, x, y)
+dgev_cp <- function(x, y, rust = FALSE, nrust = 1000) .Call(wrap__dgev_cp, x, y, rust, nrust)
 
 #' GEV CP CDFs (reference `pgev_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-pgev_cp <- function(x, y) .Call(wrap__pgev_cp, x, y)
+pgev_cp <- function(x, y, rust = FALSE, nrust = 1000) .Call(wrap__pgev_cp, x, y, rust, nrust)
 
 #' GEV CP random deviates (reference `rgev_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-rgev_cp <- function(n, x) .Call(wrap__rgev_cp, n, x)
+rgev_cp <- function(n, x, rust = FALSE) .Call(wrap__rgev_cp, n, x, rust)
 
-#' GEV posterior theta samples (reference `tgev_cp`; RUST — Phase 2).
+#' GEV posterior theta samples (reference `tgev_cp`; RUST posterior sampling).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
@@ -120,87 +120,87 @@ tgev_cp <- function(method, n, x) .Call(wrap__tgev_cp, method, n, x)
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-qgev_p1_cp <- function(x, t, t0, n0, p) .Call(wrap__qgev_p1_cp, x, t, t0, n0, p)
+qgev_p1_cp <- function(x, t, t0, n0, p, rust = FALSE, nrust = 100000) .Call(wrap__qgev_p1_cp, x, t, t0, n0, p, rust, nrust)
 
 #' GEV-with-predictor CP densities (reference `dgev_p1_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-dgev_p1_cp <- function(x, t, t0, n0, y) .Call(wrap__dgev_p1_cp, x, t, t0, n0, y)
+dgev_p1_cp <- function(x, t, t0, n0, y, rust = FALSE, nrust = 1000) .Call(wrap__dgev_p1_cp, x, t, t0, n0, y, rust, nrust)
 
 #' GEV-with-predictor CP CDFs (reference `pgev_p1_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-pgev_p1_cp <- function(x, t, t0, n0, y) .Call(wrap__pgev_p1_cp, x, t, t0, n0, y)
+pgev_p1_cp <- function(x, t, t0, n0, y, rust = FALSE, nrust = 1000) .Call(wrap__pgev_p1_cp, x, t, t0, n0, y, rust, nrust)
 
 #' GEV-with-predictor CP random deviates (reference `rgev_p1_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-rgev_p1_cp <- function(n, x, t, t0, n0) .Call(wrap__rgev_p1_cp, n, x, t, t0, n0)
+rgev_p1_cp <- function(n, x, t, t0, n0, rust = FALSE) .Call(wrap__rgev_p1_cp, n, x, t, t0, n0, rust)
 
-#' GEV-with-predictor posterior theta samples (reference `tgev_p1_cp`; RUST — Phase 2).
+#' GEV-with-predictor posterior theta samples (reference `tgev_p1_cp`; RUST posterior sampling).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-tgev_p1_cp <- function(n, x, t, t0, n0) .Call(wrap__tgev_p1_cp, n, x, t, t0, n0)
+tgev_p1_cp <- function(n, x, t) .Call(wrap__tgev_p1_cp, n, x, t)
 
 #' GEV-with-two-predictors CP quantiles (reference `qgev_p12_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-qgev_p12_cp <- function(x, t1, t2, t01, t02, n01, n02, p) .Call(wrap__qgev_p12_cp, x, t1, t2, t01, t02, n01, n02, p)
+qgev_p12_cp <- function(x, t1, t2, t01, t02, n01, n02, p, rust = FALSE, nrust = 100000) .Call(wrap__qgev_p12_cp, x, t1, t2, t01, t02, n01, n02, p, rust, nrust)
 
 #' GEV-with-two-predictors CP densities (reference `dgev_p12_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-dgev_p12_cp <- function(x, t1, t2, t01, t02, n01, n02, y) .Call(wrap__dgev_p12_cp, x, t1, t2, t01, t02, n01, n02, y)
+dgev_p12_cp <- function(x, t1, t2, t01, t02, n01, n02, y, rust = FALSE, nrust = 1000) .Call(wrap__dgev_p12_cp, x, t1, t2, t01, t02, n01, n02, y, rust, nrust)
 
 #' GEV-with-two-predictors CP CDFs (reference `pgev_p12_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-pgev_p12_cp <- function(x, t1, t2, t01, t02, n01, n02, y) .Call(wrap__pgev_p12_cp, x, t1, t2, t01, t02, n01, n02, y)
+pgev_p12_cp <- function(x, t1, t2, t01, t02, n01, n02, y, rust = FALSE, nrust = 1000) .Call(wrap__pgev_p12_cp, x, t1, t2, t01, t02, n01, n02, y, rust, nrust)
 
 #' GEV-with-two-predictors CP random deviates (reference `rgev_p12_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-rgev_p12_cp <- function(n, x, t1, t2, t01, t02, n01, n02) .Call(wrap__rgev_p12_cp, n, x, t1, t2, t01, t02, n01, n02)
+rgev_p12_cp <- function(n, x, t1, t2, t01, t02, n01, n02, rust = FALSE) .Call(wrap__rgev_p12_cp, n, x, t1, t2, t01, t02, n01, n02, rust)
 
-#' GEV-with-two-predictors posterior theta samples (reference `tgev_p12_cp`; RUST — Phase 2).
+#' GEV-with-two-predictors posterior theta samples (reference `tgev_p12_cp`; RUST posterior sampling).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-tgev_p12_cp <- function(n, x, t1, t2, t01, t02, n01, n02) .Call(wrap__tgev_p12_cp, n, x, t1, t2, t01, t02, n01, n02)
+tgev_p12_cp <- function(n, x, t1, t2) .Call(wrap__tgev_p12_cp, n, x, t1, t2)
 
 #' GPD CP quantiles (reference `qgpd_k1_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-qgpd_k1_cp <- function(x, p) .Call(wrap__qgpd_k1_cp, x, p)
+qgpd_k1_cp <- function(x, p, rust = FALSE, nrust = 100000) .Call(wrap__qgpd_k1_cp, x, p, rust, nrust)
 
 #' GPD CP densities (reference `dgpd_k1_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-dgpd_k1_cp <- function(x, y) .Call(wrap__dgpd_k1_cp, x, y)
+dgpd_k1_cp <- function(x, y, rust = FALSE, nrust = 1000) .Call(wrap__dgpd_k1_cp, x, y, rust, nrust)
 
 #' GPD CP CDFs (reference `pgpd_k1_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-pgpd_k1_cp <- function(x, y) .Call(wrap__pgpd_k1_cp, x, y)
+pgpd_k1_cp <- function(x, y, rust = FALSE, nrust = 1000) .Call(wrap__pgpd_k1_cp, x, y, rust, nrust)
 
 #' GPD CP random deviates (reference `rgpd_k1_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-rgpd_k1_cp <- function(n, x) .Call(wrap__rgpd_k1_cp, n, x)
+rgpd_k1_cp <- function(n, x, rust = FALSE) .Call(wrap__rgpd_k1_cp, n, x, rust)
 
-#' GPD posterior theta samples (reference `tgpd_k1_cp`; RUST — Phase 2).
+#' GPD posterior theta samples (reference `tgpd_k1_cp`; RUST posterior sampling).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
@@ -210,27 +210,27 @@ tgpd_k1_cp <- function(n, x) .Call(wrap__tgpd_k1_cp, n, x)
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-qgumbel_cp <- function(x, p) .Call(wrap__qgumbel_cp, x, p)
+qgumbel_cp <- function(x, p, rust = FALSE, nrust = 100000) .Call(wrap__qgumbel_cp, x, p, rust, nrust)
 
 #' Gumbel CP densities (reference `dgumbel_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-dgumbel_cp <- function(x, y) .Call(wrap__dgumbel_cp, x, y)
+dgumbel_cp <- function(x, y, rust = FALSE, nrust = 1000) .Call(wrap__dgumbel_cp, x, y, rust, nrust)
 
 #' Gumbel CP CDFs (reference `pgumbel_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-pgumbel_cp <- function(x, y) .Call(wrap__pgumbel_cp, x, y)
+pgumbel_cp <- function(x, y, rust = FALSE, nrust = 1000) .Call(wrap__pgumbel_cp, x, y, rust, nrust)
 
 #' Gumbel CP random deviates (reference `rgumbel_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-rgumbel_cp <- function(n, x) .Call(wrap__rgumbel_cp, n, x)
+rgumbel_cp <- function(n, x, rust = FALSE) .Call(wrap__rgumbel_cp, n, x, rust)
 
-#' Gumbel posterior theta samples (reference `tgumbel_cp`; RUST — Phase 2).
+#' Gumbel posterior theta samples (reference `tgumbel_cp`; RUST posterior sampling).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
@@ -240,27 +240,27 @@ tgumbel_cp <- function(n, x) .Call(wrap__tgumbel_cp, n, x)
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-qlnorm_cp <- function(x, p) .Call(wrap__qlnorm_cp, x, p)
+qlnorm_cp <- function(x, p, rust = FALSE, nrust = 100000) .Call(wrap__qlnorm_cp, x, p, rust, nrust)
 
 #' Log-normal CP densities (reference `dlnorm_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-dlnorm_cp <- function(x, y) .Call(wrap__dlnorm_cp, x, y)
+dlnorm_cp <- function(x, y, rust = FALSE, nrust = 1000) .Call(wrap__dlnorm_cp, x, y, rust, nrust)
 
 #' Log-normal CP CDFs (reference `plnorm_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-plnorm_cp <- function(x, y) .Call(wrap__plnorm_cp, x, y)
+plnorm_cp <- function(x, y, rust = FALSE, nrust = 1000) .Call(wrap__plnorm_cp, x, y, rust, nrust)
 
 #' Log-normal CP random deviates (reference `rlnorm_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-rlnorm_cp <- function(n, x) .Call(wrap__rlnorm_cp, n, x)
+rlnorm_cp <- function(n, x, rust = FALSE) .Call(wrap__rlnorm_cp, n, x, rust)
 
-#' Log-normal posterior theta samples (reference `tlnorm_cp`; RUST — Phase 2).
+#' Log-normal posterior theta samples (reference `tlnorm_cp`; RUST posterior sampling).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
@@ -270,27 +270,27 @@ tlnorm_cp <- function(n, x) .Call(wrap__tlnorm_cp, n, x)
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-qweibull_cp <- function(x, p) .Call(wrap__qweibull_cp, x, p)
+qweibull_cp <- function(x, p, rust = FALSE, nrust = 100000) .Call(wrap__qweibull_cp, x, p, rust, nrust)
 
 #' Weibull CP densities (reference `dweibull_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-dweibull_cp <- function(x, y) .Call(wrap__dweibull_cp, x, y)
+dweibull_cp <- function(x, y, rust = FALSE, nrust = 1000) .Call(wrap__dweibull_cp, x, y, rust, nrust)
 
 #' Weibull CP CDFs (reference `pweibull_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-pweibull_cp <- function(x, y) .Call(wrap__pweibull_cp, x, y)
+pweibull_cp <- function(x, y, rust = FALSE, nrust = 1000) .Call(wrap__pweibull_cp, x, y, rust, nrust)
 
 #' Weibull CP random deviates (reference `rweibull_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-rweibull_cp <- function(n, x) .Call(wrap__rweibull_cp, n, x)
+rweibull_cp <- function(n, x, rust = FALSE) .Call(wrap__rweibull_cp, n, x, rust)
 
-#' Weibull posterior theta samples (reference `tweibull_cp`; RUST — Phase 2).
+#' Weibull posterior theta samples (reference `tweibull_cp`; RUST posterior sampling).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
@@ -300,27 +300,27 @@ tweibull_cp <- function(n, x) .Call(wrap__tweibull_cp, n, x)
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-qgamma_cp <- function(x, p) .Call(wrap__qgamma_cp, x, p)
+qgamma_cp <- function(x, p, rust = FALSE, nrust = 100000) .Call(wrap__qgamma_cp, x, p, rust, nrust)
 
 #' Gamma CP densities (reference `dgamma_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-dgamma_cp <- function(x, y) .Call(wrap__dgamma_cp, x, y)
+dgamma_cp <- function(x, y, rust = FALSE, nrust = 1000) .Call(wrap__dgamma_cp, x, y, rust, nrust)
 
 #' Gamma CP CDFs (reference `pgamma_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-pgamma_cp <- function(x, y) .Call(wrap__pgamma_cp, x, y)
+pgamma_cp <- function(x, y, rust = FALSE, nrust = 1000) .Call(wrap__pgamma_cp, x, y, rust, nrust)
 
 #' Gamma CP random deviates (reference `rgamma_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-rgamma_cp <- function(n, x) .Call(wrap__rgamma_cp, n, x)
+rgamma_cp <- function(n, x, rust = FALSE) .Call(wrap__rgamma_cp, n, x, rust)
 
-#' Gamma posterior theta samples (reference `tgamma_cp`; RUST — Phase 2).
+#' Gamma posterior theta samples (reference `tgamma_cp`; RUST posterior sampling).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
@@ -330,27 +330,27 @@ tgamma_cp <- function(n, x) .Call(wrap__tgamma_cp, n, x)
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-qexp_cp <- function(x, p) .Call(wrap__qexp_cp, x, p)
+qexp_cp <- function(x, p, rust = FALSE, nrust = 100000) .Call(wrap__qexp_cp, x, p, rust, nrust)
 
 #' Exponential CP densities (reference `dexp_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-dexp_cp <- function(x, y) .Call(wrap__dexp_cp, x, y)
+dexp_cp <- function(x, y, rust = FALSE, nrust = 1000) .Call(wrap__dexp_cp, x, y, rust, nrust)
 
 #' Exponential CP CDFs (reference `pexp_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-pexp_cp <- function(x, y) .Call(wrap__pexp_cp, x, y)
+pexp_cp <- function(x, y, rust = FALSE, nrust = 1000) .Call(wrap__pexp_cp, x, y, rust, nrust)
 
 #' Exponential CP random deviates (reference `rexp_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-rexp_cp <- function(n, x) .Call(wrap__rexp_cp, n, x)
+rexp_cp <- function(n, x, rust = FALSE) .Call(wrap__rexp_cp, n, x, rust)
 
-#' Exponential posterior theta samples (reference `texp_cp`; RUST — Phase 2).
+#' Exponential posterior theta samples (reference `texp_cp`; RUST posterior sampling).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params

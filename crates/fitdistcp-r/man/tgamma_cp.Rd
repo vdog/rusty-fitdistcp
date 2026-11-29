@@ -2,15 +2,16 @@
 % Please edit documentation in R/extendr-wrappers.R
 \name{tgamma_cp}
 \alias{tgamma_cp}
-\title{Gamma posterior theta samples (reference \code{tgamma_cp}; RUST — Phase 2).}
+\title{Gamma posterior theta samples (reference \code{tgamma_cp}; RUST posterior sampling).}
 \usage{
 tgamma_cp(n, x)
 }
 \arguments{
-\item{n}{Integer scalar: the number of random deviates to generate.}
+\item{n}{Integer scalar: the number of random deviates or posterior samples
+to generate.}
 
 \item{x}{Numeric vector of observations (the data the model is fitted to).}
 }
 \description{
-Gamma posterior theta samples (reference \code{tgamma_cp}; RUST — Phase 2).
+Gamma posterior theta samples (reference \code{tgamma_cp}; RUST posterior sampling).
 }

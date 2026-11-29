@@ -16,25 +16,33 @@
 #'   density/CDF is evaluated.
 #' @param p Numeric vector of probabilities in `[0, 1]` for the predictive
 #'   quantile functions.
-#' @param n Integer scalar: the number of random deviates to generate.
-#' @param t Numeric vector of predictor (covariate) values for the `_p1`
-#'   (predictor) models.
-#' @param t0 Scalar prediction point for the `_p1` models. If supplied, `n0`
-#'   must be absent.
+#' @param n Integer scalar: the number of random deviates or posterior samples
+#'   to generate.
+#' @param rust Logical scalar. When `TRUE`, seeded ratio-of-uniforms posterior
+#'   sampling populates the `ru_*` return fields; when `FALSE` those fields keep
+#'   the legacy `"rust not selected"` placeholder.
+#' @param nrust Integer scalar: number of posterior samples used for the `ru_*`
+#'   Monte-Carlo predictive density, CDF, and quantiles.
+#' @param t Numeric vector of predictor (covariate) values for one-predictor
+#'   models.
+#' @param t1,t2 Numeric vectors of predictor values for the two-predictor GEV.
+#' @param t0 Scalar prediction point for one-predictor models. If supplied,
+#'   `n0` must be absent.
+#' @param t01,t02 Scalar prediction points for the two-predictor GEV.
 #' @param n0 1-based positional index into `t` giving the prediction point
 #'   (`t0 = t[n0]`), used when `t0` is not supplied.
-#' @param _n,_x,_t,_t0,_n0 Placeholder arguments accepted by the `t***_cp`
-#'   posterior-sampling wrappers for signature compatibility with the reference
-#'   package. Posterior sampling is deferred to Phase 2, so these are unused.
-#' @param method Placeholder argument accepted by `tgev_cp` for signature
-#'   compatibility with the reference package (Phase 2).
+#' @param n01,n02 1-based positional indices into `t1` and `t2` for the
+#'   two-predictor GEV.
+#' @param method Accepted by `tgev_cp` for signature compatibility with the
+#'   reference package.
 #' @param a,b Numeric vectors of equal length (Phase 0 smoke-test helpers).
 #' @param values Numeric vector (Phase 0 smoke-test helper).
 #'
 #' @details
-#' The `t***_cp` posterior-sampling wrappers accept the same `n`, `x`, `t`,
-#' `t0`, `n0` arguments as their `d/p/q/r` counterparts for signature
-#' compatibility with the reference package, but posterior sampling is deferred
-#' to Phase 2, so those arguments are currently unused.
+#' Posterior sampling is implemented in the Rust core with an explicit fixed
+#' seed, so repeated calls are deterministic. The `t***_cp` wrappers return an
+#' `n x d` matrix of posterior parameter samples. For predictor models the
+#' samples are returned in the reference's decentered coefficient
+#' parameterization.
 #' @name fitdistcp_params
 NULL

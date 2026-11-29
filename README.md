@@ -16,7 +16,7 @@ single Rust core so both bindings return identical numerics.
 See [`plans/fitdistcp-rust-port-design.md`](plans/fitdistcp-rust-port-design.md)
 for the full design and phased plan.
 
-## Status: Phase 1 complete
+## Status: Phases 1 and 2 complete
 
 Phase 1 (the standard DMGS asymptotic-expansion integration path) is
 **implemented, tested, benchmarked, and packaged**. All quality gates are green:
@@ -35,8 +35,7 @@ Phase 1 (the standard DMGS asymptotic-expansion integration path) is
   both inherent to Rust-backed R packages); `maturin build` produces a working
   wheel. Release artifacts are distributed via GitHub releases only.
 
-**Phase 2 (posterior sampling) is deferred** — see
-[Known differences / limitations](#known-differences--limitations).
+**Phase 2 (posterior sampling) is implemented** — deterministic, seeded ratio-of-uniforms sampling populates the `ru_*` predictive fields and the R `t***_cp` posterior-sample matrices while preserving byte-identical output when `ru` / `rust` is false.
 
 ## Repository layout
 
@@ -90,6 +89,8 @@ fitdistcp/
 │   ├── generate_gpd_dollar_golden.R
 │   ├── generate_gpd_smalln_negshape_golden.R
 │   ├── generate_w11_cp_golden.R
+│   ├── generate_ru_golden.R
+│   ├── generate_gev_p12_golden.R
 │   └── vendor-r-crate.sh
 └── .github/workflows/               # ci.yml + release.yml
 ```
@@ -315,6 +316,8 @@ docker compose run --rm dev Rscript tools/generate_gev_smalln_golden.R
 docker compose run --rm dev Rscript tools/generate_gev_tail_golden.R
 docker compose run --rm dev Rscript tools/generate_gev_degenerate_golden.R
 docker compose run --rm dev Rscript tools/generate_gpd_smalln_negshape_golden.R
+docker compose run --rm dev Rscript tools/generate_ru_golden.R
+docker compose run --rm dev Rscript tools/generate_gev_p12_golden.R
 
 # 4. Confirm the suite still passes at the documented tolerances.
 docker compose run --rm dev cargo test --workspace
@@ -402,12 +405,9 @@ The Python binding is a **drop-in replacement** for the reference `fitdistcp`
 v0.0.4 Python package (submodule API), with the flat API retained as deprecated
 aliases.
 
-### Phase 2 (deferred)
+### Phase 2 posterior sampling
 
-The following are **not** implemented in Phase 1 and are explicitly deferred:
-
-- `t***_cp` posterior sampling (Northrop `rust` interop) / real `ru`.
-- Two-predictor GEV (`genextreme_p12`).
+Phase 2 implements ratio-of-uniforms posterior sampling directly in the Rust core. No R `rust` package interop is used at runtime: the algorithm was ported from the reference behavior and uses a seeded, dependency-free PRNG. `ru` / `rust = TRUE` populates `ru_quantiles`, `ru_pdf`, `ru_cdf`, `ru_deviates`, and (where exposed by the binding) `theta_samples`; `FALSE` retains the existing placeholder behavior byte-identically.
 
 ## Roadmap
 
@@ -418,4 +418,4 @@ The following are **not** implemented in Phase 1 and are explicitly deferred:
 - **Phase 1d** — bindings (R `d/p/q/r` + `t***_cp`, Python `pdf/cdf/ppf/rvs`) ✅
 - **Phase 1e** — performance (benchmarks, hot-loop optimizations) ✅
 - **Phase 1f** — validation, golden fixtures, CI, packaging ✅
-- **Phase 2** — posterior sampling / real `ru`, two-predictor GEV (deferred)
+- **Phase 2** — posterior sampling / real `ru` ✅

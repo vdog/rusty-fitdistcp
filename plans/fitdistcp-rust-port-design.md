@@ -274,9 +274,9 @@ fitdistcp/                      # Cargo workspace root
 - `R CMD check` + `cibuildwheel` wheels, attached to the GitHub release.
 - **Milestone:** green CI on all platforms; release artifacts buildable.
 
-### Phase 2 (deferred) — Posterior sampling
-- Plug posterior sampling into the `Integrator` trait.
-- Resolve Northrop `rust` interop question.
+### Phase 2 — Posterior sampling
+- Posterior sampling is plugged into the `Integrator` trait.
+- The Northrop `rust` ratio-of-uniforms algorithm is reimplemented in Rust with an explicit seed and no external runtime dependency.
 
 ---
 
@@ -290,14 +290,14 @@ fitdistcp/                      # Cargo workspace root
 | DMGS small-n degradation (n < 10) | Accuracy | Flag + analytic fallback + documented threshold |
 | Negative-shape GEV beyond MLE bound | Correctness | Quantile-derived density path + relaxed tolerance |
 | Analytic derivative coverage incomplete | Accuracy/perf | Numerical fallback behind a trait |
-| Northrop `rust` interop (Phase 2) | Scope | Deferred; open question |
+| Northrop `rust` algorithm port | Scope | Resolved: reimplemented in Rust with explicit seeding |
 | Rust build isolation for the R tarball | Packaging | Follow rextendr guidance; vendor crates |
 
 ---
 
 ## 12. Open Questions
 
-1. **Northrop `rust` package interop (Phase 2):** reuse its algorithm from R, reimplement in Rust, or interop via extendr? (Only remaining open question; all others locked in per user direction.)
+1. **Northrop `rust` package interop:** resolved in Phase 2 by reimplementing the ratio-of-uniforms algorithm in Rust rather than interoperating with R.
 
 ---
 

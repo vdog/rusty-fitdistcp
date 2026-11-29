@@ -254,6 +254,7 @@ pub fn count_divergences(regions: &[Region]) -> DivergenceCounts {
             t0: None,
             n0: None,
             means: None,
+            ru: None,
         };
         let fit = predict_gev(GenExtreme, &req, &[0.0, 1.0, 0.1], FDALPHA);
 
@@ -410,6 +411,7 @@ fn hail_region_unfiltered_huge_finite_count_is_264() {
             t0: None,
             n0: None,
             means: None,
+            ru: None,
         };
         let fit = predict_gev(GenExtreme, &req, &[0.0, 1.0, 0.1], FDALPHA);
         let cp = fit.cp_quantiles[0];

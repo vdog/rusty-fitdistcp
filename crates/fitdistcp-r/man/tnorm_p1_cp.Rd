@@ -2,24 +2,19 @@
 % Please edit documentation in R/extendr-wrappers.R
 \name{tnorm_p1_cp}
 \alias{tnorm_p1_cp}
-\title{Normal-with-predictor posterior theta samples (reference \code{tnorm_p1_cp}; RUST — Phase 2).}
+\title{Normal-with-predictor posterior theta samples (reference \code{tnorm_p1_cp}; RUST posterior sampling).}
 \usage{
-tnorm_p1_cp(n, x, t, t0, n0)
+tnorm_p1_cp(n, x, t)
 }
 \arguments{
-\item{n}{Integer scalar: the number of random deviates to generate.}
+\item{n}{Integer scalar: the number of random deviates or posterior samples
+to generate.}
 
 \item{x}{Numeric vector of observations (the data the model is fitted to).}
 
-\item{t}{Numeric vector of predictor (covariate) values for the \verb{_p1}
-(predictor) models.}
-
-\item{t0}{Scalar prediction point for the \verb{_p1} models. If supplied, \code{n0}
-must be absent.}
-
-\item{n0}{1-based positional index into \code{t} giving the prediction point
-(\code{t0 = t[n0]}), used when \code{t0} is not supplied.}
+\item{t}{Numeric vector of predictor (covariate) values for one-predictor
+models.}
 }
 \description{
-Normal-with-predictor posterior theta samples (reference \code{tnorm_p1_cp}; RUST — Phase 2).
+Normal-with-predictor posterior theta samples (reference \code{tnorm_p1_cp}; RUST posterior sampling).
 }

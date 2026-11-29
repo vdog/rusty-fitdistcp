@@ -828,3 +828,48 @@ def test_gev_monotone_repro_vector():
     np.testing.assert_allclose(
         r["cp_quantiles"], np.array(m["cp_quantiles"]), rtol=1e-5, atol=1e-8
     )
+
+
+def test_genextreme_p12_matches_golden_fixture_predictor_transforms():
+    """The two-predictor GEV binding matches the reference predictor transforms."""
+    import json
+    from pathlib import Path
+
+    import numpy as np
+
+    root = Path(__file__).resolve().parents[3]
+    fixture = json.loads((root / "tests/golden/gev_p12_golden.json").read_text())
+    for case in fixture["cases"].values():
+        kwargs = {}
+        if case.get("t01"):
+            kwargs["t01"] = case["t01"]
+            kwargs["t02"] = case["t02"]
+        else:
+            kwargs["n01"] = case["n01"]
+            kwargs["n02"] = case["n02"]
+        q = rusty_fitdistcp.genextreme_p12.ppf(
+            case["dataset"], case["t1"], case["t2"], p=case["probabilities"], **kwargs
+        )
+        assert np.allclose(q["ml_params"], case["ml_params"], rtol=2e-4, atol=3e-4)
+        assert np.allclose(q["predictedparameter"], case["predictedparameter"], rtol=0, atol=1e-4)
+        assert np.allclose(q["adjustedx"], case["adjustedx"], rtol=0, atol=1e-4)
+        assert np.allclose(q["cp_quantiles"], case["cp_quantiles"], rtol=5e-3, atol=1e-5)
+        assert abs(q["ml_max"] - case["ml_max"]) < 1e-4
+        assert q["revert2ml"] == bool(case["revert2ml"])
+
+
+def test_rvs_norm_p1_ru_without_mlcp_returns_posterior_draws():
+    t = np.linspace(0.0, 1.0, len(X_NORM_P1))
+    res = rusty_fitdistcp.rvs_norm_p1(5, X_NORM_P1, t=t, t0=0.5, ru=True, mlcp=False)
+    assert res["ml_deviates"] == "mlcp not selected"
+    assert len(res["ru_deviates"]) == 5
+    assert np.all(np.isfinite(res["ru_deviates"]))
+    assert res["theta_samples"].shape == (5, 3)
+
+
+def test_rvs_norm_p1_three_observation_posterior_is_nan_not_fabricated():
+    x = np.array([1.0, 2.0, 4.0])
+    t = np.array([0.0, 1.0, 2.0])
+    res = rusty_fitdistcp.rvs_norm_p1(4, x, t=t, t0=1.0, ru=True, mlcp=False)
+    assert np.all(np.isnan(res["ru_deviates"]))
+    assert np.all(np.isnan(res["theta_samples"]))

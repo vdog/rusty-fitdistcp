@@ -404,6 +404,7 @@ fn bench_predict_end_to_end(c: &mut Criterion) {
         t0: None,
         n0: None,
         means: None,
+        ru: None,
     };
     group.bench_function("norm", |b| {
         b.iter(|| predict(Normal, &req_norm, &[0.0, 1.0]))
@@ -418,6 +419,7 @@ fn bench_predict_end_to_end(c: &mut Criterion) {
         t0: None,
         n0: None,
         means: None,
+        ru: None,
     };
     group.bench_function("gamma", |b| {
         b.iter(|| predict(Gamma, &req_gamma, &[1.0, 1.0]))
@@ -432,6 +434,7 @@ fn bench_predict_end_to_end(c: &mut Criterion) {
         t0: None,
         n0: None,
         means: None,
+        ru: None,
     };
     group.bench_function("genextreme", |b| {
         b.iter(|| predict_gev(GenExtreme, &req_gev, &[0.0, 1.0, 0.1], 0.01))

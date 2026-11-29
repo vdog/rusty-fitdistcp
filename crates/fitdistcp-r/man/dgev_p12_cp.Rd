@@ -4,30 +4,27 @@
 \alias{dgev_p12_cp}
 \title{GEV-with-two-predictors CP densities (reference \code{dgev_p12_cp}).}
 \usage{
-dgev_p12_cp(x, t1, t2, t01, t02, n01, n02, y)
+dgev_p12_cp(x, t1, t2, t01, t02, n01, n02, y, rust = FALSE, nrust = 1000)
 }
 \arguments{
 \item{x}{Numeric vector of observations (the data the model is fitted to).}
 
-\item{t1}{Numeric vector of the first predictor (covariate) values for the
-\code{genextreme_p12} model (drives the location).}
+\item{t1, t2}{Numeric vectors of predictor values for the two-predictor GEV.}
 
-\item{t2}{Numeric vector of the second predictor (covariate) values for the
-\code{genextreme_p12} model (drives the log-scale).}
+\item{t01, t02}{Scalar prediction points for the two-predictor GEV.}
 
-\item{t01}{Scalar prediction point for the first predictor. If supplied,
-\code{n01} must be absent.}
+\item{n01, n02}{1-based positional indices into \code{t1} and \code{t2} for the
+two-predictor GEV.}
 
-\item{t02}{Scalar prediction point for the second predictor. If supplied,
-\code{n02} must be absent.}
+\item{y}{Numeric vector of prediction points at which the predictive
+density/CDF is evaluated.}
 
-\item{n01}{1-based positional index into \code{t1} giving the prediction point
-(\code{t01 = t1[n01]}), used when \code{t01} is not supplied.}
+\item{rust}{Logical scalar. When \code{TRUE}, seeded ratio-of-uniforms posterior
+sampling populates the \verb{ru_*} return fields; when \code{FALSE} those fields keep
+the legacy \code{"rust not selected"} placeholder.}
 
-\item{n02}{1-based positional index into \code{t2} giving the prediction point
-(\code{t02 = t2[n02]}), used when \code{t02} is not supplied.}
-
-\item{y}{Numeric vector of points at which the predictive density is evaluated.}
+\item{nrust}{Integer scalar: number of posterior samples used for the \verb{ru_*}
+Monte-Carlo predictive density, CDF, and quantiles.}
 }
 \description{
 GEV-with-two-predictors CP densities (reference \code{dgev_p12_cp}).

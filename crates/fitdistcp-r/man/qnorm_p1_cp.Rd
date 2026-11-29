@@ -4,22 +4,29 @@
 \alias{qnorm_p1_cp}
 \title{Normal-with-predictor CP quantiles (reference \code{qnorm_p1_cp}).}
 \usage{
-qnorm_p1_cp(x, t, t0, n0, p)
+qnorm_p1_cp(x, t, t0, n0, p, rust = FALSE, nrust = 1e+05)
 }
 \arguments{
 \item{x}{Numeric vector of observations (the data the model is fitted to).}
 
-\item{t}{Numeric vector of predictor (covariate) values for the \verb{_p1}
-(predictor) models.}
+\item{t}{Numeric vector of predictor (covariate) values for one-predictor
+models.}
 
-\item{t0}{Scalar prediction point for the \verb{_p1} models. If supplied, \code{n0}
-must be absent.}
+\item{t0}{Scalar prediction point for one-predictor models. If supplied,
+\code{n0} must be absent.}
 
 \item{n0}{1-based positional index into \code{t} giving the prediction point
 (\code{t0 = t[n0]}), used when \code{t0} is not supplied.}
 
 \item{p}{Numeric vector of probabilities in \verb{[0, 1]} for the predictive
 quantile functions.}
+
+\item{rust}{Logical scalar. When \code{TRUE}, seeded ratio-of-uniforms posterior
+sampling populates the \verb{ru_*} return fields; when \code{FALSE} those fields keep
+the legacy \code{"rust not selected"} placeholder.}
+
+\item{nrust}{Integer scalar: number of posterior samples used for the \verb{ru_*}
+Monte-Carlo predictive density, CDF, and quantiles.}
 }
 \description{
 Normal-with-predictor CP quantiles (reference \code{qnorm_p1_cp}).

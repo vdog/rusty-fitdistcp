@@ -12,23 +12,34 @@ density/CDF is evaluated.}
 \item{p}{Numeric vector of probabilities in \verb{[0, 1]} for the predictive
 quantile functions.}
 
-\item{n}{Integer scalar: the number of random deviates to generate.}
+\item{n}{Integer scalar: the number of random deviates or posterior samples
+to generate.}
 
-\item{t}{Numeric vector of predictor (covariate) values for the \verb{_p1}
-(predictor) models.}
+\item{rust}{Logical scalar. When \code{TRUE}, seeded ratio-of-uniforms posterior
+sampling populates the \verb{ru_*} return fields; when \code{FALSE} those fields keep
+the legacy \code{"rust not selected"} placeholder.}
 
-\item{t0}{Scalar prediction point for the \verb{_p1} models. If supplied, \code{n0}
-must be absent.}
+\item{nrust}{Integer scalar: number of posterior samples used for the \verb{ru_*}
+Monte-Carlo predictive density, CDF, and quantiles.}
+
+\item{t}{Numeric vector of predictor (covariate) values for one-predictor
+models.}
+
+\item{t1, t2}{Numeric vectors of predictor values for the two-predictor GEV.}
+
+\item{t0}{Scalar prediction point for one-predictor models. If supplied,
+\code{n0} must be absent.}
+
+\item{t01, t02}{Scalar prediction points for the two-predictor GEV.}
 
 \item{n0}{1-based positional index into \code{t} giving the prediction point
 (\code{t0 = t[n0]}), used when \code{t0} is not supplied.}
 
-\item{_n, _x, _t, _t0, _n0}{Placeholder arguments accepted by the \verb{t***_cp}
-posterior-sampling wrappers for signature compatibility with the reference
-package. Posterior sampling is deferred to Phase 2, so these are unused.}
+\item{n01, n02}{1-based positional indices into \code{t1} and \code{t2} for the
+two-predictor GEV.}
 
-\item{method}{Placeholder argument accepted by \code{tgev_cp} for signature
-compatibility with the reference package (Phase 2).}
+\item{method}{Accepted by \code{tgev_cp} for signature compatibility with the
+reference package.}
 
 \item{a, b}{Numeric vectors of equal length (Phase 0 smoke-test helpers).}
 
@@ -39,8 +50,9 @@ Documentation for the arguments shared by the \verb{d/p/q/r/t***_cp} functions.
 These are not called directly; they are inherited by the model wrappers.
 }
 \details{
-The \verb{t***_cp} posterior-sampling wrappers accept the same \code{n}, \code{x}, \code{t},
-\code{t0}, \code{n0} arguments as their \code{d/p/q/r} counterparts for signature
-compatibility with the reference package, but posterior sampling is deferred
-to Phase 2, so those arguments are currently unused.
+Posterior sampling is implemented in the Rust core with an explicit fixed
+seed, so repeated calls are deterministic. The \verb{t***_cp} wrappers return an
+\verb{n x d} matrix of posterior parameter samples. For predictor models the
+samples are returned in the reference's decentered coefficient
+parameterization.
 }

@@ -45,11 +45,17 @@ impl Exponential {
 
     /// Density `f(y; rate)` at a single point.
     pub fn pdf(&self, y: f64, rate: f64) -> f64 {
+        if y < 0.0 {
+            return 0.0;
+        }
         rate * (-rate * y).exp()
     }
 
     /// CDF `F(y; rate) = 1 - exp(-rate y)`.
     pub fn cdf(&self, y: f64, rate: f64) -> f64 {
+        if y < 0.0 {
+            return 0.0;
+        }
         -(-rate * y).exp_m1()
     }
 

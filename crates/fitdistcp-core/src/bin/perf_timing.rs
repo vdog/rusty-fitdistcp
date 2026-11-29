@@ -411,6 +411,7 @@ fn reltest(
                 t0: None,
                 n0: None,
                 means: None,
+                ru: None,
             };
 
             // Fit MLE + CP predictive quantiles. The GEV uses the GEV-specific CP
@@ -617,6 +618,7 @@ fn main() {
             t0: None,
             n0: None,
             means: None,
+            ru: None,
         };
         let (median_ns, min_ns, max_ns) = time_workload(args.warmup, args.repeats, || {
             std::hint::black_box(predict(Normal, &req_norm, &[0.0, 1.0]));
@@ -639,6 +641,7 @@ fn main() {
             t0: None,
             n0: None,
             means: None,
+            ru: None,
         };
         let (median_ns, min_ns, max_ns) = time_workload(args.warmup, args.repeats, || {
             std::hint::black_box(predict(Gamma, &req_gamma, &[1.0, 1.0]));
@@ -661,6 +664,7 @@ fn main() {
             t0: None,
             n0: None,
             means: None,
+            ru: None,
         };
         let (median_ns, min_ns, max_ns) = time_workload(args.warmup, args.repeats, || {
             std::hint::black_box(predict_gev(GenExtreme, &req_gev, &[0.0, 1.0, 0.1], 0.01));

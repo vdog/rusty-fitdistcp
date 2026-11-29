@@ -2,15 +2,16 @@
 % Please edit documentation in R/extendr-wrappers.R
 \name{tlnorm_cp}
 \alias{tlnorm_cp}
-\title{Log-normal posterior theta samples (reference \code{tlnorm_cp}; RUST — Phase 2).}
+\title{Log-normal posterior theta samples (reference \code{tlnorm_cp}; RUST posterior sampling).}
 \usage{
 tlnorm_cp(n, x)
 }
 \arguments{
-\item{n}{Integer scalar: the number of random deviates to generate.}
+\item{n}{Integer scalar: the number of random deviates or posterior samples
+to generate.}
 
 \item{x}{Numeric vector of observations (the data the model is fitted to).}
 }
 \description{
-Log-normal posterior theta samples (reference \code{tlnorm_cp}; RUST — Phase 2).
+Log-normal posterior theta samples (reference \code{tlnorm_cp}; RUST posterior sampling).
 }

@@ -81,6 +81,7 @@ use nalgebra::{DMatrix, DVector};
 use crate::models::{Derivatives, FiniteDiffConfig};
 
 pub mod models;
+pub mod sampling;
 
 /// Integration strategy for the CP predictive density (§8).
 ///
