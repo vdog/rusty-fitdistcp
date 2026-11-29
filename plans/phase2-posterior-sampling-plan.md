@@ -14,8 +14,8 @@ Scope: **plan only** — no code in this document's authoring step.
 > the "Notes" column. This file is the single source of truth for resuming an
 > interrupted run — do not rely on conversation history.
 
-**Last updated:** 2026-11-29T02:10Z
-**Current step:** S10 — branch pushed / PR opened
+**Last updated:** 2026-11-29T02:40Z
+**Current step:** complete
 
 | # | Subtask | Status | Notes |
 |---|---------|--------|-------|
@@ -29,7 +29,7 @@ Scope: **plan only** — no code in this document's authoring step.
 | S7 | `genextreme_p12` hardening: golden fixture + parity checks | `[x]` | Fixture/harness plus R/Python parity tests added. `models/genextreme_p12.rs` unchanged; the reference-matching flat CP-prior wiring in `dmgs/models.rs` was corrected so parity passes |
 | S8 | Docs: `README.md`, `INSTALL.md`, `TOLERANCE.md`, `tests/golden/README.md`, man pages | `[x]` | Runtime/docs updated; no remaining “deferred to Phase 2” wording outside historical plans |
 | S9 | Full CI-equivalent verification in the `dev` container | `[x]` | Native blueprint equivalents green: fmt, clippy, `cargo test --workspace`, R vendored crate check, R testthat (244 pass), Python maturin+pytest (142 pass, 1 skipped) |
-| S10 | Push branch, watch GitHub Actions green, open PR (GitHub MCP) | `[-]` | Verification complete; push/PR in progress |
+| S10 | Push branch, watch GitHub Actions green, open PR (GitHub MCP) | `[x]` | [PR #10](https://github.com/vdog/rusty-fitdistcp/pull/10) opened; Actions green; review findings handled |
 
 ---
 
