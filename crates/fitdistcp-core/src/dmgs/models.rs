@@ -44,9 +44,9 @@
 use crate::dmgs::DmgsModel;
 use crate::models::extended;
 use crate::models::{
-    Cauchy, Exponential, FrechetK1, Gamma, GammaScale, GenExtreme, GenExtremeP1, GenExtremeP12,
-    GenPareto, GevK3, GnormK3, Gumbel, HalfNormal, LogNormal, Logistic, LstK3, Normal, NormalP1,
-    ParetoK2, Uniform, Weibull,
+    Cauchy, CauchyP1, ExpP1, Exponential, FrechetK1, Gamma, GammaScale, GenExtreme, GenExtremeP1,
+    GenExtremeP12, GenPareto, GevK3, GnormK3, Gumbel, GumbelP1, HalfNormal, LnormP1, LogNormal,
+    LogisP1, Logistic, LstK3, LstP1K3, Normal, NormalP1, ParetoK2, ParetoP1K2, Uniform, Weibull,
 };
 
 /// The standard-normal density `φ(z) = exp(-z²/2)/√(2π)`.
@@ -1801,6 +1801,176 @@ impl DmgsModel for GevK3 {
         extended::gev_mean_derivs(params, self.kshape)
     }
 }
+
+// --- R2 single-predictor families -------------------------------------------
+
+impl DmgsModel for ExpP1 {
+    fn pdf(&self, x: f64, params: &[f64]) -> f64 {
+        if x < 0.0 {
+            0.0
+        } else {
+            self.logpdf_at_mu(x, self.linear_prediction(params[0], params[1]))
+                .exp()
+        }
+    }
+    fn cdf(&self, x: f64, params: &[f64]) -> f64 {
+        if x < 0.0 {
+            0.0
+        } else {
+            let rate = self.rate_prediction(params[0], params[1]);
+            -(-rate * x).exp_m1()
+        }
+    }
+    fn quantile(&self, p: f64, params: &[f64]) -> f64 {
+        -(1.0 - p).ln() * self.scale_prediction(params[0], params[1])
+    }
+    fn log_prior_slope(&self, _params: &[f64]) -> Vec<f64> {
+        // The predictor is on the log scale, so the right-Haar prior is flat in
+        // the regression coefficients (reference `lambdad_rhp = c(0, 0)`).
+        vec![0.0, 0.0]
+    }
+
+    /// Reference `exp_p1_means`: the predictive mean is `exp(a + b t0)` on the
+    /// centered predictor scale. All derivatives are analytic.
+    fn mean_derivs(&self, params: &[f64]) -> (f64, Vec<f64>, Vec<f64>) {
+        let t0 = self.centered_prediction();
+        let mean = self.linear_prediction(params[0], params[1]).exp();
+        (
+            mean,
+            vec![mean, t0 * mean],
+            vec![mean, t0 * mean, t0 * mean, t0 * t0 * mean],
+        )
+    }
+}
+
+impl DmgsModel for ParetoP1K2 {
+    fn pdf(&self, x: f64, params: &[f64]) -> f64 {
+        self.logpdf_at_shape(x, self.shape_prediction(params[0], params[1]))
+            .exp()
+    }
+    fn cdf(&self, x: f64, params: &[f64]) -> f64 {
+        if x < self.kscale {
+            0.0
+        } else {
+            let shape = self.shape_prediction(params[0], params[1]);
+            1.0 - (self.kscale / x).powf(shape)
+        }
+    }
+    fn quantile(&self, p: f64, params: &[f64]) -> f64 {
+        self.kscale * (1.0 - p).powf(-1.0 / self.shape_prediction(params[0], params[1]))
+    }
+    fn log_prior_slope(&self, _params: &[f64]) -> Vec<f64> {
+        // The log-inverse-shape predictor makes the right-Haar prior flat in
+        // the regression coefficients.
+        vec![0.0, 0.0]
+    }
+
+    /// Reference `pareto_p1k2_means` computes its ML mean directly from the
+    /// linear predictor `mu = a + b t0` as `mu*kscale/(mu-1)` when `mu > 1`.
+    /// That formula is retained exactly even though it is dimensionally
+    /// inconsistent with the shape parameterization; the reference then sets
+    /// the CP mean to infinity rather than applying a DMGS correction, so the
+    /// correction derivatives are zero here.
+    fn mean_derivs(&self, params: &[f64]) -> (f64, Vec<f64>, Vec<f64>) {
+        let mu = self.linear_prediction(params[0], params[1]);
+        let mean = if mu > 1.0 {
+            mu * self.kscale / (mu - 1.0)
+        } else {
+            f64::INFINITY
+        };
+        (mean, vec![0.0, 0.0], vec![0.0; 4])
+    }
+}
+
+impl DmgsModel for LnormP1 {
+    fn pdf(&self, x: f64, params: &[f64]) -> f64 {
+        if x <= 0.0 {
+            0.0
+        } else {
+            self.logpdf_at_mu(x, self.location_prediction(params[0], params[1]), params[2])
+                .exp()
+        }
+    }
+    fn cdf(&self, x: f64, params: &[f64]) -> f64 {
+        if x <= 0.0 {
+            0.0
+        } else {
+            let z = (x.ln() - self.location_prediction(params[0], params[1]))
+                / (params[2] * std::f64::consts::SQRT_2);
+            0.5 * crate::special::erfc(-z)
+        }
+    }
+    fn quantile(&self, p: f64, params: &[f64]) -> f64 {
+        (self.location_prediction(params[0], params[1])
+            + params[2] * crate::models::norm::standard_normal_quantile(p))
+        .exp()
+    }
+    fn log_prior_slope(&self, params: &[f64]) -> Vec<f64> {
+        vec![0.0, 0.0, -1.0 / params[2]]
+    }
+
+    /// Log-normal mean `exp(mu + sigma²/2)` with exact first and second
+    /// derivatives in `[a, b, sigma]`.
+    fn mean_derivs(&self, params: &[f64]) -> (f64, Vec<f64>, Vec<f64>) {
+        let t0 = self.centered_prediction();
+        let mu = self.location_prediction(params[0], params[1]);
+        let sigma = params[2];
+        let mean = (mu + 0.5 * sigma * sigma).exp();
+        let d1 = vec![mean, t0 * mean, sigma * mean];
+        let d2 = vec![
+            mean,
+            t0 * mean,
+            sigma * mean,
+            t0 * mean,
+            t0 * t0 * mean,
+            t0 * sigma * mean,
+            sigma * mean,
+            t0 * sigma * mean,
+            (1.0 + sigma * sigma) * mean,
+        ];
+        (mean, d1, d2)
+    }
+}
+
+macro_rules! impl_dmgs_location_scale_p1 {
+    ($ty:ident, $mean_coeff:expr, $corrected:literal) => {
+        impl DmgsModel for $ty {
+            fn pdf(&self, x: f64, params: &[f64]) -> f64 {
+                self.pdf_at_location(x, self.location_prediction(params[0], params[1]), params[2])
+            }
+            fn cdf(&self, x: f64, params: &[f64]) -> f64 {
+                self.cdf_at_location(x, self.location_prediction(params[0], params[1]), params[2])
+            }
+            fn quantile(&self, p: f64, params: &[f64]) -> f64 {
+                self.quantile_at_location(
+                    p,
+                    self.location_prediction(params[0], params[1]),
+                    params[2],
+                )
+            }
+            fn log_prior_slope(&self, params: &[f64]) -> Vec<f64> {
+                vec![0.0, 0.0, -1.0 / params[2]]
+            }
+            fn mean_derivs(&self, params: &[f64]) -> (f64, Vec<f64>, Vec<f64>) {
+                let t0 = self.centered_prediction();
+                let mean = self.location_prediction(params[0], params[1]) + $mean_coeff * params[2];
+                let d1 = if $corrected {
+                    vec![1.0, t0, $mean_coeff]
+                } else {
+                    // The reference reports the uncorrected predictive location
+                    // as both the ML and CP mean for these families.
+                    vec![0.0, 0.0, 0.0]
+                };
+                (mean, d1, vec![0.0; 9])
+            }
+        }
+    };
+}
+
+impl_dmgs_location_scale_p1!(LogisP1, 0.0, false);
+impl_dmgs_location_scale_p1!(CauchyP1, 0.0, false);
+impl_dmgs_location_scale_p1!(GumbelP1, 0.577_215_664_901_532_9, true);
+impl_dmgs_location_scale_p1!(LstP1K3, 0.0, false);
 
 #[cfg(test)]
 mod tests {
