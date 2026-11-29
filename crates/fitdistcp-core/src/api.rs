@@ -107,6 +107,11 @@ pub struct FitResult {
     /// MLE predictive mean (`ml_mean`), reference `*_means`.
     pub ml_mean: f64,
     /// CP (calibrated-prior) predictive mean (`cp_mean`), reference `*_means`.
+    ///
+    /// The reference log-normal API returns the string `"no analytic expression"`
+    /// for this field; because the Rust API is numeric, that sentinel is `NaN`.
+    /// The exponential value `sum(y) / (n - 1)` is the reference `rh_mean`, not
+    /// merely the unbiased ML mean.
     pub cp_mean: f64,
     /// WAIC variant 1, the 3-vector `[lppd, -pwaic1, sum]` (reference
     /// `make_waic`). `None` when WAIC was not requested.
@@ -211,28 +216,6 @@ pub enum AnalyticModel {
     Expon,
 }
 
-/// Fit a closed-form model and build the CP prediction result using the
-/// **exact analytic** CP quantiles (Phase 1, Issue 1).
-///
-/// This is the analytic counterpart of [`predict`]. It mirrors the existing
-/// [`predict_gev`] / [`predict_norm_p1`] specializations: it fits the model by
-/// MLE, then replaces the DMGS CP quantiles with the reference's exact analytic
-/// formula for `norm` / `lnorm` / `expon` (see [`crate::analytic_cp`]).
-///
-/// The CP **density** (`cp_pdf`) and the MLE/CP predictive means still come from
-/// the DMGS expansion, matching the reference's `dnormsub`/`dexpsub`/
-/// `dlnormsub` construction (the reference's analytic CP is a quantile formula;
-/// its CP density is the DMGS-corrected density). Only the CP **quantiles** are
-/// swapped for the exact analytic values, which is the defect Issue 1 fixes.
-///
-/// `use_dmgs` keeps the DMGS path available for the golden cross-check: when
-/// `true`, the CP quantiles are the DMGS values (the pre-Phase-1 behaviour);
-/// when `false` (the default for the bindings), the exact analytic values are
-/// used.
-///
-/// # Panics
-///
-/// Panics if `init.len() != model.n_params()` or if `req.y` is empty.
 fn closed_form_mle<M: crate::models::Derivatives>(
     model: &M,
     y: &[f64],
@@ -249,6 +232,30 @@ fn closed_form_mle<M: crate::models::Derivatives>(
     }
 }
 
+/// Fit a closed-form model and build the CP prediction result using the
+/// **exact analytic** CP quantiles (Phase 1, Issue 1).
+///
+/// This is the analytic counterpart of [`predict`]. It mirrors the existing
+/// [`predict_gev`] / [`predict_norm_p1`] specializations: it fits the model by
+/// MLE, then replaces the DMGS CP quantiles with the reference's exact analytic
+/// formula for `norm` / `lnorm` / `expon` (see [`crate::analytic_cp`]).
+///
+/// The CP **density** (`cp_pdf`) still comes from the DMGS expansion, matching
+/// the reference's `dnormsub`/`dexpsub`/`dlnormsub` construction (the
+/// reference's analytic CP is a quantile formula; its CP density is the
+/// DMGS-corrected density). The means use the reference's analytic values where
+/// available (`NaN` for log-normal's documented `"no analytic expression"`).
+/// Only the CP **quantiles** are swapped for the exact analytic values, which
+/// is the defect Issue 1 fixes.
+///
+/// `use_dmgs` keeps the DMGS path available for the golden cross-check: when
+/// `true`, the CP quantiles are the DMGS values (the pre-Phase-1 behaviour);
+/// when `false` (the default for the bindings), the exact analytic values are
+/// used.
+///
+/// # Panics
+///
+/// Panics if `init.len() != model.n_params()` or if `req.y` is empty.
 pub fn predict_analytic(
     model: AnalyticModel,
     req: &PredictionRequest,
@@ -316,6 +323,8 @@ pub fn predict_analytic(
                 req,
                 use_dmgs,
                 crate::analytic_cp::cp_quantiles_lnorm,
+                // Reference `035a_lnorm.R`: `rh_mean = "no analytic expression"`.
+                // `NaN` is the numeric Rust/Python representation of that sentinel.
                 f64::NAN,
             )
         }
@@ -331,6 +340,7 @@ pub fn predict_analytic(
                 req,
                 use_dmgs,
                 crate::analytic_cp::cp_quantiles_expon,
+                // Reference `010a_exp.R`: `rh_mean = sumx / (nx - 1)`.
                 req.y.iter().sum::<f64>() / (req.y.len() as f64 - 1.0),
             )
         }
@@ -1592,6 +1602,33 @@ mod tests {
         assert!(GenPareto.revert2ml(31.0));
         assert!(GenPareto.revert2ml(30.5));
         assert!(!GenPareto.revert2ml(0.5));
+    }
+
+    #[test]
+    fn analytic_cp_means_match_reference_sentinels() {
+        let y = vec![0.5, 1.2, 0.3, 2.1, 0.9, 1.7, 0.4, 1.1, 0.8, 1.5];
+        let req = PredictionRequest {
+            y: y.clone(),
+            x: vec![1.0],
+            p: vec![0.5, 0.9],
+            t: None,
+            t0: None,
+            n0: None,
+            means: None,
+        };
+        let ln = predict_analytic(AnalyticModel::Lnorm, &req, &[0.0, 1.0], false);
+        assert!(
+            ln.cp_mean.is_nan(),
+            "lnorm cp_mean must encode the reference's no-analytic-expression sentinel"
+        );
+        let ex = predict_analytic(AnalyticModel::Expon, &req, &[1.0], false);
+        let expected_ex = y.iter().sum::<f64>() / (y.len() as f64 - 1.0);
+        assert!(
+            (ex.cp_mean - expected_ex).abs() < 1e-14,
+            "expon cp_mean {} != reference rh_mean {}",
+            ex.cp_mean,
+            expected_ex
+        );
     }
 
     #[test]

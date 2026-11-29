@@ -561,6 +561,9 @@ fn put_fit_flags(d: &Bound<'_, PyDict>, r: &FitResult) -> PyResult<()> {
 /// `ml_params, ml_value, standard_errors, ml_quantiles, cp_quantiles,
 /// ru_quantiles, maic, waic1, waic2, ml_oos_logscore, cp_oos_logscore,
 /// ml_mean, cp_mean, cp_method`.
+///
+/// For log-normal `cp_mean` is `NaN`, matching the reference R sentinel
+/// `"no analytic expression"` in numeric form.
 #[allow(clippy::too_many_arguments)]
 fn ref_ppf_dict<'py, M: DmgsModel + Clone + Sync>(
     py: Python<'py>,

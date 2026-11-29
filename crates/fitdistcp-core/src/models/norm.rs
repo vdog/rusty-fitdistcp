@@ -151,6 +151,10 @@ impl Derivatives for Normal {
         2
     }
 
+    fn valid_params(&self, params: &[f64]) -> bool {
+        params.len() == 2 && params[0].is_finite() && params[1].is_finite() && params[1] > 0.0
+    }
+
     /// The normal has a closed-form, well-conditioned likelihood with a unique
     /// optimum, so the robust multi-start + Nelder–Mead polish is wasted work
     /// (Issue 2 re-check, item F1). A single BFGS run reaches the MLE.

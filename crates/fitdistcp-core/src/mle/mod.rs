@@ -82,7 +82,15 @@ impl Default for MleConfig {
 /// paths. It still evaluates the log-likelihood and observed information so the
 /// returned object has the same diagnostics as an optimizer-produced fit.
 pub fn fit_at_params<M: Derivatives>(model: &M, y: &[f64], params: Vec<f64>) -> MleFit {
-    finalize(model, y, params.clone(), Convergence::Converged, params)
+    let valid = params.iter().all(|v| v.is_finite())
+        && model.valid_params_for(&params, y)
+        && model.loglik(&params, y).is_finite();
+    let convergence = if valid {
+        Convergence::Converged
+    } else {
+        Convergence::Failed
+    };
+    finalize(model, y, params.clone(), convergence, params)
 }
 
 /// Fit a model by maximum likelihood (§4.2).
@@ -1366,5 +1374,12 @@ mod tests {
         // regressing the short-record fix.
         assert!(GaussianNumerical.needs_multistart());
         assert!(Gaussian.needs_multistart());
+    }
+
+    #[test]
+    fn fit_at_params_rejects_invalid_closed_form_parameters() {
+        let y = vec![0.1; 10];
+        let fit = fit_at_params(&crate::models::Normal, &y, vec![0.1, 0.0]);
+        assert_eq!(fit.convergence, Convergence::Failed);
     }
 }

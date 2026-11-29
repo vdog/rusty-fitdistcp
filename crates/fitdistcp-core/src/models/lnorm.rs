@@ -76,6 +76,10 @@ impl Derivatives for LogNormal {
         2
     }
 
+    fn valid_params(&self, params: &[f64]) -> bool {
+        params.len() == 2 && params[0].is_finite() && params[1].is_finite() && params[1] > 0.0
+    }
+
     /// With the corrected BFGS direction the spurious large-scale stationary
     /// point is no longer attractive, so the log-normal can use the same
     /// single-start fast path as the normal (Issue #7 item 5).
@@ -247,5 +251,13 @@ mod tests {
         let var = logs.iter().map(|&l| (l - mean).powi(2)).sum::<f64>() / n;
         assert_close(fit.ml_params[0], mean, "meanlog");
         assert_close(fit.ml_params[1], var.sqrt(), "sdlog");
+        // Regression coverage for the historically spurious large-parameter
+        // stationary point: the single-start corrected BFGS must still land on
+        // the O(1) data-scale optimum, not merely report convergence anywhere.
+        assert!(
+            fit.ml_params[0].abs() < 2.0 && fit.ml_params[1] < 2.0,
+            "single-start landed on a spurious large-parameter point: {:?}",
+            fit.ml_params
+        );
     }
 }

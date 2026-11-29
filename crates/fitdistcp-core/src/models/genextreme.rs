@@ -37,14 +37,14 @@
 //!
 //! # Derivatives
 //!
-//! The score and Hessian are **analytic** (W9), transcribed from the reference
-//! `gev_logfd`/`gev_logfdd`. The **third derivatives and mixed derivatives keep
-//! the numerical fallback** from W5: the reference's `gev_logfddd` is a
-//! ~180-line machine-generated expression that is impractical to transcribe
-//! reliably by hand, and the GEV is not part of the DMGS golden comparison
-//! (`cp_golden` covers gumbel/weibull/gamma). The numerical path is validated in
-//! the tests against the analytic score/Hessian and against the score vanishing
-//! at the MLE.
+//! The score, Hessian, and third derivatives are **analytic** (W9 and Issue #7),
+//! transcribed from the reference `gev_logfd`/`gev_logfdd`/`gev_logfddd`. For
+//! shapes extremely close to zero the generated third-derivative expression is
+//! evaluated at a slightly larger nudged shape than the reference `minxi`; see
+//! [`GEV_THIRD_DERIVATIVE_MIN_XI`] for that deliberate numerical divergence. The
+//! derivative path is validated in the tests against reference fixed-parameter
+//! DMGS values, high-precision near-zero finite differences, and the score
+//! vanishing at the MLE.
 //!
 //! The analytic forms are valid for `shape != 0`; at `shape ≈ 0` the model uses
 //! the Gumbel limit for the density, and the analytic score/Hessian are
@@ -58,6 +58,37 @@ use crate::models::Derivatives;
 /// that is too close to zero away from the `1/shape` singularity in the
 /// analytic derivative helpers. The threshold is `10^-7`.
 pub const MIN_XI: f64 = 1e-7;
+
+/// Lower shape bound used to reject endpoint-dominated GEV likelihood artifacts.
+///
+/// For every `shape < -1` the GEV likelihood is mathematically unbounded as the
+/// finite upper endpoint approaches the sample maximum, so there is no interior
+/// global MLE in that regime. The reference nevertheless sometimes terminates
+/// at moderate negative shapes; those are retained for compatibility. The `-2`
+/// cutoff is a deliberate heuristic calibrated on the fixed-seed hail surrogate:
+/// with the cutoff disabled, 30 of 1859 unfiltered fits reached `shape < -2`
+/// (down to `-3.66`) through the unbounded endpoint direction, while rejecting
+/// those candidates left every corpus region with a finite, non-degenerate fit
+/// and kept the moderate reference-like `-2 < shape < -1` terminations (the
+/// most negative retained shape was about `-1.961`). It also rejects the Issue
+/// #7 repro's `shape ≈ -3.24` endpoint artifact. This is not a claim that the
+/// reference imposes such a bound; it is a Rust-only guard against selecting a
+/// boundary artifact over the reference-like local maximum.
+pub(crate) const GEV_SHAPE_ARTIFACT_FLOOR: f64 = -2.0;
+
+/// Effective minimum `|shape|` for the generated analytic third derivatives.
+///
+/// This is intentionally larger than the reference's generic `minxi = 1e-7`:
+/// at `1e-7` the machine-generated expression catastrophically cancels in f64
+/// (the shape-shape-shape derivative can be `O(1e5)` when the true value is
+/// `O(1)`). Nudging to `1e-4` is a deliberate Rust-only numerical divergence,
+/// not reference-matching symbolic evaluation. The resulting derivative error
+/// is first-order in the nudge; on the high-precision regression case in this
+/// module (`loc = 1`, `scale = 0.5`, `y = [0.5, 1.0, 1.5]`) the largest shift
+/// at the Gumbel limit is about `5.5e-3`, well inside the test's `2e-2` error
+/// bound. Away from `|shape| < 1e-4` the exact reference expression and shape
+/// are used unchanged.
+pub(crate) const GEV_THIRD_DERIVATIVE_MIN_XI: f64 = 1e-4;
 
 /// Move a shape parameter away from zero (reference `movexiawayfromzero`).
 ///
@@ -553,15 +584,11 @@ impl Derivatives for GenExtreme {
     /// would reject valid fits. The relative scale/location guard is the primary
     /// guard (see the plan §7 open question 1 resolution).
     fn valid_params_for(&self, params: &[f64], y: &[f64]) -> bool {
-        // For shape < -1 the GEV likelihood is unbounded as the finite upper
-        // endpoint approaches the sample maximum. Moderate negative shapes are
-        // retained because the reference optimizer can legitimately terminate
-        // there (and then reverts to ML), but an extremely negative shape is a
-        // boundary artifact rather than a meaningful interior fit. Rejecting it
-        // keeps the multi-start from preferring that artifact over the
-        // reference-like local maximum.
+        // See `GEV_SHAPE_ARTIFACT_FLOOR`: this is a calibrated Rust-only guard
+        // against the unbounded endpoint-likelihood artifact, while retaining
+        // moderate negative shapes for reference compatibility.
         self.valid_params(params)
-            && params[2] >= -2.0
+            && params[2] >= GEV_SHAPE_ARTIFACT_FLOOR
             && crate::models::gev_scale_and_location_ok(params[0], params[1], y)
     }
 
@@ -686,19 +713,14 @@ impl Derivatives for GenExtreme {
     fn third_derivatives(&self, params: &[f64], y: &[f64]) -> Vec<f64> {
         let v1 = params[0];
         let v2 = params[1];
-        // The generated analytic expressions subtract almost-equal powers of
-        // `1/shape`. At the reference's generic `minxi = 1e-7` nudge this
-        // cancellation is catastrophic in f64 (for example ∂³ℓ/∂shape³ can be
-        // O(1e5) when the true value is O(1)). A slightly larger nudge keeps
-        // the same smooth Gumbel-limit value while avoiding that cancellation;
-        // 1e-4 is small enough that the derivative shift is below 1e-2 for
-        // typical O(1) parameters.
+        // See `GEV_THIRD_DERIVATIVE_MIN_XI` for why this deliberate numerical
+        // divergence uses a wider nudge than the reference `minxi`.
         let v3n = movexiawayfromzero(params[2]);
-        let v3 = if v3n.abs() < 1e-4 {
+        let v3 = if v3n.abs() < GEV_THIRD_DERIVATIVE_MIN_XI {
             if v3n >= 0.0 {
-                1e-4
+                GEV_THIRD_DERIVATIVE_MIN_XI
             } else {
-                -1e-4
+                -GEV_THIRD_DERIVATIVE_MIN_XI
             }
         } else {
             v3n

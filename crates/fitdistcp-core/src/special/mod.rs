@@ -293,10 +293,12 @@ pub fn student_t_cdf(t: f64, nu: f64) -> f64 {
 
 /// The Student-t quantile `F^{-1}(p; ν)` with `ν` degrees of freedom.
 ///
-/// Computed by Newton iteration on [`student_t_cdf`] from a Cornish-Fisher
-/// expansion, with bisection as a robust fallback. The reference uses R's `qt`; bisection to a relative
-/// tolerance of `1e-12` reproduces it to well within the §7.2 tolerance for the
-/// small `ν = nx - 2` values the `norm_p1` CP path uses.
+/// Computed by tail-aware Newton iteration on [`student_t_cdf`] from a
+/// Cornish-Fisher expansion, with bisection as a robust fallback. The Newton
+/// solve uses the smaller tail probability so probabilities close to one retain
+/// the precision of the input; the reference uses R's `qt`. This reproduces it
+/// to well within the §7.2 tolerance for the small `ν = nx - 2` values the
+/// `norm_p1` CP path uses.
 ///
 /// Used by the analytic `norm_p1` CP quantiles (the reference `qt`).
 pub fn student_t_quantile(p: f64, nu: f64) -> f64 {
