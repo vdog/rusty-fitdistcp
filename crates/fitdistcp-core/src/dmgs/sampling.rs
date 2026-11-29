@@ -170,7 +170,7 @@ impl PosteriorDensity for NormalP1 {
             s_tt += ct * ct;
             s_ty += ct * (yi - mean_y);
         }
-        if !(s_tt > 0.0) {
+        if s_tt <= 0.0 || s_tt.is_nan() {
             return false;
         }
         let slope = s_ty / s_tt;
