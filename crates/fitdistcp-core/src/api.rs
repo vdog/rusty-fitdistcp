@@ -663,7 +663,7 @@ fn add_ru_output<M: crate::dmgs::sampling::PosteriorDensity + Clone + Sync>(
 ///
 /// Panics if `init.len() != model.n_params()` or if `req.y` is empty.
 pub fn predict<
-    M: crate::dmgs::DmgsModel + crate::dmgs::sampling::PosteriorDensity + Copy + Sync,
+    M: crate::dmgs::DmgsModel + crate::dmgs::sampling::PosteriorDensity + Clone + Sync,
 >(
     model: M,
     req: &PredictionRequest,
@@ -673,7 +673,7 @@ pub fn predict<
     use crate::mle::fit;
 
     let mle = fit(&model, &req.y, init);
-    let integ = DmgsIntegrator::new(model);
+    let integ = DmgsIntegrator::new(model.clone());
 
     // MLE predictive density and quantiles.
     let ml_pdf: Vec<f64> = req

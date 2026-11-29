@@ -270,15 +270,64 @@ macro_rules! generic_diagnostics_waic {
 }
 
 generic_diagnostics_waic!(
+    crate::models::Cauchy,
     crate::models::Exponential,
+    crate::models::FrechetK1,
     crate::models::Gamma,
     crate::models::GammaScale,
     crate::models::GenExtreme,
     crate::models::GenPareto,
+    crate::models::GevK3,
+    crate::models::GnormK3,
     crate::models::Gumbel,
+    crate::models::HalfNormal,
+    crate::models::InvGamma,
+    crate::models::InvGauss,
+    crate::models::LnormDmgs,
     crate::models::LogNormal,
+    crate::models::Logistic,
+    crate::models::LstK3,
+    crate::models::NormDmgs,
     crate::models::Normal,
+    crate::models::ParetoK2,
+    crate::models::Uniform,
     crate::models::Weibull,
+);
+
+macro_rules! single_predictor_diagnostics_waic {
+    ($($ty:ty),* $(,)?) => {$(
+        impl DiagnosticsWaic for $ty {
+            fn diagnostics_waic(
+                &self,
+                params: &[f64],
+                x: &[f64],
+                lddi: &DMatrix<f64>,
+                lddd: &[f64],
+                lambdad: &[f64],
+            ) -> Waic {
+                let dim = self.n_params();
+                let (fhatx, f1f, f2f) = fill_density_arrays(dim, x, params, |i| {
+                    let mut model = self.clone();
+                    model.t0 = self.t[i];
+                    model
+                });
+                make_waic_from_density(self, x, &fhatx, &f1f, &f2f, lddi, lddd, lambdad)
+            }
+        }
+    )*};
+}
+
+single_predictor_diagnostics_waic!(
+    crate::models::CauchyP1,
+    crate::models::ExpP1,
+    crate::models::FrechetP2K1,
+    crate::models::GevP1K3,
+    crate::models::GumbelP1,
+    crate::models::LnormP1,
+    crate::models::LogisP1,
+    crate::models::LstP1K3,
+    crate::models::ParetoP1K2,
+    crate::models::WeibullP2,
 );
 
 impl DiagnosticsWaic for crate::models::NormalP1 {
@@ -333,6 +382,68 @@ impl DiagnosticsWaic for crate::models::GenExtremeP12 {
             let mut model = self.clone();
             model.t01 = self.t1[i];
             model.t02 = self.t2[i];
+            model
+        });
+        make_waic_from_density(self, x, &fhatx, &f1f, &f2f, lddi, lddd, lambdad)
+    }
+}
+
+impl DiagnosticsWaic for crate::models::NormalP12 {
+    fn diagnostics_waic(
+        &self,
+        params: &[f64],
+        x: &[f64],
+        lddi: &DMatrix<f64>,
+        lddd: &[f64],
+        lambdad: &[f64],
+    ) -> Waic {
+        let dim = self.n_params();
+        let (fhatx, f1f, f2f) = fill_density_arrays(dim, x, params, |i| {
+            let mut model = self.clone();
+            model.t01 = self.t1[i];
+            model.t02 = self.t2[i];
+            model
+        });
+        make_waic_from_density(self, x, &fhatx, &f1f, &f2f, lddi, lddd, lambdad)
+    }
+}
+
+impl DiagnosticsWaic for crate::models::GenExtremeP123 {
+    fn diagnostics_waic(
+        &self,
+        params: &[f64],
+        x: &[f64],
+        lddi: &DMatrix<f64>,
+        lddd: &[f64],
+        lambdad: &[f64],
+    ) -> Waic {
+        let dim = self.n_params();
+        let (fhatx, f1f, f2f) = fill_density_arrays(dim, x, params, |i| {
+            let mut model = self.clone();
+            model.t01 = self.t1[i];
+            model.t02 = self.t2[i];
+            model.t03 = self.t3[i];
+            model
+        });
+        make_waic_from_density(self, x, &fhatx, &f1f, &f2f, lddi, lddd, lambdad)
+    }
+}
+
+impl DiagnosticsWaic for crate::models::GenExtremeP1N {
+    fn diagnostics_waic(
+        &self,
+        params: &[f64],
+        x: &[f64],
+        lddi: &DMatrix<f64>,
+        lddd: &[f64],
+        lambdad: &[f64],
+    ) -> Waic {
+        let dim = self.n_params();
+        let (fhatx, f1f, f2f) = fill_density_arrays(dim, x, params, |i| {
+            let mut model = self.clone();
+            for j in 0..model.t.len() {
+                model.t0[j] = model.t[j][i];
+            }
             model
         });
         make_waic_from_density(self, x, &fhatx, &f1f, &f2f, lddi, lddd, lambdad)

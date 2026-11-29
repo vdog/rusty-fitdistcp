@@ -34,6 +34,42 @@ pub(crate) fn centered_prediction(t: &[f64], t0: f64) -> f64 {
 
 /// Linear predictor at observation `i` on the centered scale.
 #[inline]
+//! Shared centered-predictor helpers for the R2 `_p1` model families.
+
+use crate::models::sample_mean;
+
+/// Mean of a raw predictor, or zero when no predictor is present.
+#[inline]
+pub(crate) fn mean_t(t: &[f64]) -> f64 {
+    if t.is_empty() {
+        0.0
+    } else {
+        sample_mean(t)
+    }
+}
+
+/// Centered predictor for observation `i`, `t_i - mean(t)`.
+#[inline]
+pub(crate) fn centered(t: &[f64], i: usize) -> f64 {
+    if t.is_empty() {
+        0.0
+    } else {
+        t[i] - mean_t(t)
+    }
+}
+
+/// Centered prediction point, `t0 - mean(t)`.
+#[inline]
+pub(crate) fn centered_prediction(t: &[f64], t0: f64) -> f64 {
+    if t.is_empty() {
+        0.0
+    } else {
+        t0 - mean_t(t)
+    }
+}
+
+/// Linear predictor at observation `i` on the centered scale.
+#[inline]
 pub(crate) fn linear_at(t: &[f64], intercept: f64, slope: f64, i: usize) -> f64 {
     intercept + slope * centered(t, i)
 }
