@@ -687,6 +687,27 @@ fn ref_rvs_dict<'py>(
     Ok(d)
 }
 
+/// Build an `rvs` return when the caller selected posterior draws but not the
+/// ML/CP paths (`rust=TRUE, mlcp=FALSE` in the reference).
+fn ref_rvs_ru_only_dict<'py>(
+    py: Python<'py>,
+    r: &FitResult,
+    cp_method: &str,
+) -> PyResult<Bound<'py, PyDict>> {
+    let d = PyDict::new(py);
+    d.set_item("ml_params", "mlcp not selected")?;
+    d.set_item("ml_deviates", "mlcp not selected")?;
+    d.set_item("cp_deviates", "mlcp not selected")?;
+    match &r.ru_deviates {
+        Some(v) => put_arr(py, &d, "ru_deviates", v.clone())?,
+        None => d.set_item("ru_deviates", RU_NOT_SELECTED)?,
+    }
+    put_theta_samples(py, &d, &r.theta_samples)?;
+    d.set_item("cp_method", cp_method)?;
+    put_fit_flags(&d, r)?;
+    Ok(d)
+}
+
 // ---------------------------------------------------------------------------
 // B2.2: reference-named functions — `norm`, `expon`, `lnorm` (analytic CP).
 // ---------------------------------------------------------------------------
@@ -778,7 +799,7 @@ fn rvs_norm_ref<'py>(
 ) -> PyResult<Bound<'py, PyDict>> {
     let _ = ru;
     let x = x.as_slice()?.to_vec();
-    if !mlcp {
+    if !mlcp && !ru {
         let d = PyDict::new(py);
         d.set_item("ml_params", "mlcp not selected")?;
         d.set_item("ml_deviates", "mlcp not selected")?;
@@ -791,6 +812,9 @@ fn rvs_norm_ref<'py>(
     let mut req = make_request(x.clone(), Vec::new(), p, None, None, None, None);
     req.ru = ru_config(ru, n);
     let r = predict_analytic(AnalyticModel::Norm, &req, &[0.0, 1.0], false);
+    if !mlcp {
+        return ref_rvs_ru_only_dict(py, &r, ANALYTIC_CPMETHOD);
+    }
     ref_rvs_dict(py, &r, ANALYTIC_CPMETHOD)
 }
 
@@ -875,7 +899,7 @@ fn rvs_expon_ref<'py>(
 ) -> PyResult<Bound<'py, PyDict>> {
     let _ = ru;
     let x = x.as_slice()?.to_vec();
-    if !mlcp {
+    if !mlcp && !ru {
         let d = PyDict::new(py);
         d.set_item("ml_params", "mlcp not selected")?;
         d.set_item("ml_deviates", "mlcp not selected")?;
@@ -888,6 +912,9 @@ fn rvs_expon_ref<'py>(
     let mut req = make_request(x.clone(), x, p, None, None, None, None);
     req.ru = ru_config(ru, n);
     let r = predict_analytic(AnalyticModel::Expon, &req, &[1.0], false);
+    if !mlcp {
+        return ref_rvs_ru_only_dict(py, &r, ANALYTIC_CPMETHOD);
+    }
     ref_rvs_dict(py, &r, ANALYTIC_CPMETHOD)
 }
 
@@ -973,7 +1000,7 @@ fn rvs_lnorm_ref<'py>(
 ) -> PyResult<Bound<'py, PyDict>> {
     let _ = ru;
     let x = x.as_slice()?.to_vec();
-    if !mlcp {
+    if !mlcp && !ru {
         let d = PyDict::new(py);
         d.set_item("ml_params", "mlcp not selected")?;
         d.set_item("ml_deviates", "mlcp not selected")?;
@@ -986,6 +1013,9 @@ fn rvs_lnorm_ref<'py>(
     let mut req = make_request(x.clone(), Vec::new(), p, None, None, None, None);
     req.ru = ru_config(ru, n);
     let r = predict_analytic(AnalyticModel::Lnorm, &req, &[0.0, 1.0], false);
+    if !mlcp {
+        return ref_rvs_ru_only_dict(py, &r, ANALYTIC_CPMETHOD);
+    }
     ref_rvs_dict(py, &r, ANALYTIC_CPMETHOD)
 }
 
@@ -1075,7 +1105,7 @@ fn rvs_gumbel_ref<'py>(
 ) -> PyResult<Bound<'py, PyDict>> {
     let _ = ru;
     let x = x.as_slice()?.to_vec();
-    if !mlcp {
+    if !mlcp && !ru {
         let d = PyDict::new(py);
         d.set_item("ml_params", "mlcp not selected")?;
         d.set_item("ml_deviates", "mlcp not selected")?;
@@ -1088,6 +1118,9 @@ fn rvs_gumbel_ref<'py>(
     let mut req = make_request(x.clone(), x, p, None, None, None, None);
     req.ru = ru_config(ru, n);
     let r = predict(Gumbel, &req, &[0.0, 1.0]);
+    if !mlcp {
+        return ref_rvs_ru_only_dict(py, &r, RHP_DMGS_CPMETHOD);
+    }
     ref_rvs_dict(py, &r, RHP_DMGS_CPMETHOD)
 }
 
@@ -1173,7 +1206,7 @@ fn rvs_weibull_ref<'py>(
 ) -> PyResult<Bound<'py, PyDict>> {
     let _ = ru;
     let x = x.as_slice()?.to_vec();
-    if !mlcp {
+    if !mlcp && !ru {
         let d = PyDict::new(py);
         d.set_item("ml_params", "mlcp not selected")?;
         d.set_item("ml_deviates", "mlcp not selected")?;
@@ -1186,6 +1219,9 @@ fn rvs_weibull_ref<'py>(
     let mut req = make_request(x.clone(), x, p, None, None, None, None);
     req.ru = ru_config(ru, n);
     let r = predict(Weibull, &req, &[1.0, 1.0]);
+    if !mlcp {
+        return ref_rvs_ru_only_dict(py, &r, RHP_DMGS_CPMETHOD);
+    }
     ref_rvs_dict(py, &r, RHP_DMGS_CPMETHOD)
 }
 
@@ -1286,7 +1322,7 @@ fn rvs_gamma_ref<'py>(
 ) -> PyResult<Bound<'py, PyDict>> {
     let _ = ru;
     let x = x.as_slice()?.to_vec();
-    if !mlcp {
+    if !mlcp && !ru {
         let d = PyDict::new(py);
         d.set_item("ml_params", "mlcp not selected")?;
         d.set_item("ml_deviates", "mlcp not selected")?;
@@ -1299,6 +1335,9 @@ fn rvs_gamma_ref<'py>(
     let mut req = make_request(x.clone(), x, p, None, None, None, None);
     req.ru = ru_config(ru, n);
     let r = predict_gamma(&req, &[1.0, 1.0]);
+    if !mlcp {
+        return ref_rvs_ru_only_dict(py, &r, ADHOC_DMGS_CPMETHOD);
+    }
     ref_rvs_dict(py, &r, ADHOC_DMGS_CPMETHOD)
 }
 
@@ -1583,7 +1622,7 @@ fn rvs_genpareto_ref<'py>(
 ) -> PyResult<Bound<'py, PyDict>> {
     let _ = (kloc, ics, minxi, maxxi, extramodels, ru);
     let x = x.as_slice()?.to_vec();
-    if !mlcp {
+    if !mlcp && !ru {
         let d = PyDict::new(py);
         d.set_item("ml_params", "mlcp not selected")?;
         d.set_item("ml_deviates", "mlcp not selected")?;
@@ -1597,6 +1636,9 @@ fn rvs_genpareto_ref<'py>(
     req.ru = ru_config(ru, n);
     let init = GenPareto.setics(&req.y, &[0.0, 0.0]);
     let r = predict_gpd(GenPareto, &req, &init);
+    if !mlcp {
+        return ref_rvs_ru_only_dict(py, &r, CRHPFLAT_DMGS_CPMETHOD);
+    }
     ref_rvs_dict(py, &r, CRHPFLAT_DMGS_CPMETHOD)
 }
 
@@ -1818,7 +1860,7 @@ fn rvs_genextreme_p1_ref<'py>(
     let _ = (ics, minxi, maxxi, extramodels, ru);
     let x = x.as_slice()?.to_vec();
     let t = t.as_slice()?.to_vec();
-    if !mlcp {
+    if !mlcp && !ru {
         let d = PyDict::new(py);
         d.set_item("ml_params", "mlcp not selected")?;
         d.set_item("ml_deviates", "mlcp not selected")?;
@@ -1837,6 +1879,9 @@ fn rvs_genextreme_p1_ref<'py>(
         &predict_gev_p1(&model, &req, &[0.0, 0.0, 1.0, 0.0], 0.01),
         mean_t,
     );
+    if !mlcp {
+        return ref_rvs_ru_only_dict(py, &r, CRHPFLAT_DMGS_CPMETHOD);
+    }
     ref_rvs_dict(py, &r, CRHPFLAT_DMGS_CPMETHOD)
 }
 
@@ -2084,7 +2129,7 @@ fn rvs_genextreme_p12_ref<'py>(
     let x = x.as_slice()?.to_vec();
     let t1 = t1.as_slice()?.to_vec();
     let t2 = t2.as_slice()?.to_vec();
-    if !mlcp {
+    if !mlcp && !ru {
         let d = PyDict::new(py);
         d.set_item("ml_params", "mlcp not selected")?;
         d.set_item("ml_deviates", "mlcp not selected")?;
@@ -2106,6 +2151,9 @@ fn rvs_genextreme_p12_ref<'py>(
         mean_t1,
         mean_t2,
     );
+    if !mlcp {
+        return ref_rvs_ru_only_dict(py, &r, CRHPFLAT_DMGS_CPMETHOD);
+    }
     ref_rvs_dict(py, &r, CRHPFLAT_DMGS_CPMETHOD)
 }
 

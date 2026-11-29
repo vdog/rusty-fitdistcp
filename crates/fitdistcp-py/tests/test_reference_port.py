@@ -329,3 +329,23 @@ def test_reference_reltest(model):
 def test_reference_reltest_unknown_model_raises():
     with pytest.raises(ValueError):
         rusty_fitdistcp.reltest.reltest(model="not_a_model", ntrials=1, nx=5)
+
+
+def test_reference_rvs_ru_without_mlcp_returns_posterior_draws():
+    x = np.array([0.3, -1.2, 2.4, 0.9, -0.5, 1.7, -2.1, 0.0, 1.1, -0.8])
+    res = rusty_fitdistcp.norm.rvs(8, x, ru=True, mlcp=False)
+    assert res["ml_deviates"] == "mlcp not selected"
+    assert res["cp_deviates"] == "mlcp not selected"
+    assert len(res["ru_deviates"]) == 8
+    assert np.all(np.isfinite(res["ru_deviates"]))
+    assert res["theta_samples"].shape == (8, 2)
+
+
+def test_reference_ru_predictive_fields_are_numeric_when_enabled():
+    x = np.array([0.3, -1.2, 2.4, 0.9, -0.5, 1.7, -2.1, 0.0, 1.1, -0.8])
+    q = rusty_fitdistcp.norm.ppf(x, [0.5], ru=True, ru_nsamples=20)
+    d = rusty_fitdistcp.norm.pdf(x, [0.0, 1.0], ru=True, ru_nsamples=20)
+    c = rusty_fitdistcp.norm.cdf(x, [0.0, 1.0], ru=True, ru_nsamples=20)
+    assert np.all(np.isfinite(q["ru_quantiles"]))
+    assert np.all(np.isfinite(d["ru_pdf"]))
+    assert np.all(np.isfinite(c["ru_cdf"]))
