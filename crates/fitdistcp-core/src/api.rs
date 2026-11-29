@@ -2015,4 +2015,29 @@ mod tests {
             assert!(v.is_finite(), "pdf not finite: {v}");
         }
     }
+    #[test]
+    fn predictor_theta_samples_do_not_depend_on_prediction_point() {
+        use crate::models::NormalP1;
+        let t: Vec<f64> = (0..12).map(|i| i as f64 / 11.0).collect();
+        let y: Vec<f64> = t
+            .iter()
+            .map(|&ti| 0.4 + 1.7 * ti + 0.05 * (10.0 * ti).sin())
+            .collect();
+        let req = PredictionRequest {
+            y,
+            x: vec![0.0],
+            p: vec![0.5],
+            t: None,
+            t0: None,
+            n0: None,
+            means: None,
+            ru: Some(RuConfig {
+                nsamples: 30,
+                seed: 0x5eed_c0de,
+            }),
+        };
+        let a = predict_norm_p1(&NormalP1::new(t.clone(), 0.0, 1.0), &req);
+        let b = predict_norm_p1(&NormalP1::new(t, 0.8, 1.0), &req);
+        assert_eq!(a.theta_samples, b.theta_samples);
+    }
 }
