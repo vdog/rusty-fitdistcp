@@ -15,7 +15,7 @@
 
 use crate::models::{sample_mean, sample_std_ddof1, Derivatives};
 use statrs::distribution::ContinuousCDF;
-use statrs::function::gamma::{digamma, gamma, gamma_lr, ln_gamma};
+use statrs::function::gamma::{digamma, gamma, gamma_lr, gamma_ur, ln_gamma};
 
 const EPS: f64 = f64::EPSILON;
 const EULER_MASCHERONI: f64 = 0.577_215_664_901_532_9;
@@ -250,6 +250,65 @@ pub(crate) fn gev_quantile(p: f64, mu: f64, sigma: f64, xi: f64) -> f64 {
     }
 }
 
+pub(crate) fn normal_cdf_z(z: f64) -> f64 {
+    0.5 * crate::special::erfc(-z / std::f64::consts::SQRT_2)
+}
+
+pub(crate) fn invgamma_logpdf(y: f64, shape: f64, scale: f64) -> f64 {
+    if y <= 0.0 || shape <= 0.0 || scale <= 0.0 {
+        f64::NEG_INFINITY
+    } else {
+        shape * scale.ln() - gamma(shape).ln() - (shape + 1.0) * y.ln() - scale / y
+    }
+}
+
+pub(crate) fn invgamma_cdf(y: f64, shape: f64, scale: f64) -> f64 {
+    if y <= 0.0 {
+        0.0
+    } else {
+        // statrs::gamma_ur is already regularized (Q(shape, x)); dividing by
+        // gamma(shape) again would square the normalizing constant.
+        gamma_ur(shape, scale / y)
+    }
+}
+
+pub(crate) fn invgamma_quantile(p: f64, shape: f64, scale: f64) -> f64 {
+    if p <= 0.0 {
+        return 0.0;
+    }
+    if p >= 1.0 {
+        return f64::INFINITY;
+    }
+    inv_cdf(p, scale, scale.max(1.0), |x| invgamma_cdf(x, shape, scale))
+}
+
+pub(crate) fn invgauss_logpdf(y: f64, mean: f64, shape: f64) -> f64 {
+    if y <= 0.0 || mean <= 0.0 || shape <= 0.0 {
+        return f64::NEG_INFINITY;
+    }
+    0.5 * (shape / (2.0 * std::f64::consts::PI * y.powi(3))).ln()
+        - shape * (y - mean).powi(2) / (2.0 * mean * mean * y)
+}
+
+pub(crate) fn invgauss_cdf(y: f64, mean: f64, shape: f64) -> f64 {
+    if y <= 0.0 {
+        return 0.0;
+    }
+    let a = (shape / y).sqrt() * (y / mean - 1.0);
+    let b = -(shape / y).sqrt() * (y / mean + 1.0);
+    normal_cdf_z(a) + (2.0 * shape / mean).exp() * normal_cdf_z(b)
+}
+
+pub(crate) fn invgauss_quantile(p: f64, mean: f64, shape: f64) -> f64 {
+    if p <= 0.0 {
+        return 0.0;
+    }
+    if p >= 1.0 {
+        return f64::INFINITY;
+    }
+    inv_cdf(p, mean, mean.max(1.0), |x| invgauss_cdf(x, mean, shape))
+}
+
 fn data_loc_scale(y: &[f64], init: &[f64]) -> Vec<f64> {
     let sd = sample_std_ddof1(y);
     if sd > 0.0 {
@@ -416,6 +475,229 @@ impl Derivatives for Uniform {
     }
     fn mixed_derivatives(&self, _params: &[f64], y: &[f64]) -> Vec<f64> {
         vec![0.0; 2 * y.len()]
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct NormDmgs;
+impl NormDmgs {
+    pub fn new() -> Self {
+        Self
+    }
+}
+impl Derivatives for NormDmgs {
+    fn loglik(&self, p: &[f64], y: &[f64]) -> f64 {
+        crate::models::Normal.loglik(p, y)
+    }
+    fn n_params(&self) -> usize {
+        2
+    }
+    fn setics(&self, y: &[f64], _: &[f64]) -> Vec<f64> {
+        // Reference qnorm_dmgs_cp starts optim at (mean(x), sd(x)).
+        vec![sample_mean(y), sample_std_ddof1(y).max(EPS)]
+    }
+    fn valid_params(&self, p: &[f64]) -> bool {
+        crate::models::Normal.valid_params(p)
+    }
+    fn score(&self, p: &[f64], y: &[f64]) -> Vec<f64> {
+        crate::models::Normal.score(p, y)
+    }
+    fn hessian(&self, p: &[f64], y: &[f64]) -> Vec<f64> {
+        crate::models::Normal.hessian(p, y)
+    }
+    fn third_derivatives(&self, p: &[f64], y: &[f64]) -> Vec<f64> {
+        crate::models::Normal.third_derivatives(p, y)
+    }
+    fn mixed_derivatives(&self, p: &[f64], y: &[f64]) -> Vec<f64> {
+        crate::models::Normal.mixed_derivatives(p, y)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct LnormDmgs;
+impl LnormDmgs {
+    pub fn new() -> Self {
+        Self
+    }
+}
+impl Derivatives for LnormDmgs {
+    fn loglik(&self, p: &[f64], y: &[f64]) -> f64 {
+        crate::models::LogNormal.loglik(p, y)
+    }
+    fn n_params(&self) -> usize {
+        2
+    }
+    fn setics(&self, y: &[f64], _: &[f64]) -> Vec<f64> {
+        // Reference qlnorm_dmgs_cp also starts at the raw-data (mean, sd),
+        // even though the fitted parameters are meanlog/sdlog.
+        vec![sample_mean(y), sample_std_ddof1(y).max(EPS)]
+    }
+    fn valid_params(&self, p: &[f64]) -> bool {
+        crate::models::LogNormal.valid_params(p)
+    }
+    fn score(&self, p: &[f64], y: &[f64]) -> Vec<f64> {
+        crate::models::LogNormal.score(p, y)
+    }
+    fn hessian(&self, p: &[f64], y: &[f64]) -> Vec<f64> {
+        crate::models::LogNormal.hessian(p, y)
+    }
+    fn third_derivatives(&self, p: &[f64], y: &[f64]) -> Vec<f64> {
+        crate::models::LogNormal.third_derivatives(p, y)
+    }
+    fn mixed_derivatives(&self, p: &[f64], y: &[f64]) -> Vec<f64> {
+        crate::models::LogNormal.mixed_derivatives(p, y)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct InvGamma;
+impl InvGamma {
+    pub fn new() -> Self {
+        Self
+    }
+}
+impl Derivatives for InvGamma {
+    fn loglik(&self, p: &[f64], y: &[f64]) -> f64 {
+        let a = p[0].max(EPS);
+        let b = p[1].max(EPS);
+        y.iter().map(|&v| invgamma_logpdf(v, a, b)).sum()
+    }
+    fn n_params(&self) -> usize {
+        2
+    }
+    fn setics(&self, _y: &[f64], _: &[f64]) -> Vec<f64> {
+        // Reference qinvgamma_cp starts optim at c(1, 1).
+        vec![1.0, 1.0]
+    }
+    fn valid_params(&self, p: &[f64]) -> bool {
+        p.len() == 2 && p.iter().all(|v| v.is_finite() && *v > 0.0)
+    }
+    fn score(&self, p: &[f64], y: &[f64]) -> Vec<f64> {
+        let a = p[0];
+        let b = p[1];
+        let n = y.len() as f64;
+        let sum_ln: f64 = y.iter().map(|v| v.ln()).sum();
+        let sum_inv: f64 = y.iter().map(|v| 1.0 / v).sum();
+        vec![
+            n * (b.ln() - crate::special::digamma(a)) - sum_ln,
+            n * a / b - sum_inv,
+        ]
+    }
+    fn hessian(&self, p: &[f64], y: &[f64]) -> Vec<f64> {
+        let a = p[0];
+        let b = p[1];
+        let n = y.len() as f64;
+        vec![
+            -n * crate::special::trigamma(a),
+            n / b,
+            n / b,
+            -n * a / (b * b),
+        ]
+    }
+    fn third_derivatives(&self, p: &[f64], y: &[f64]) -> Vec<f64> {
+        let a = p[0];
+        let b = p[1];
+        let n = y.len() as f64;
+        let abb = -n / (b * b);
+        vec![
+            -n * crate::special::tetragamma(a),
+            0.0,
+            0.0,
+            abb,
+            0.0,
+            abb,
+            abb,
+            2.0 * n * a / (b * b * b),
+        ]
+    }
+    fn mixed_derivatives(&self, _p: &[f64], y: &[f64]) -> Vec<f64> {
+        let mut out = vec![0.0; 2 * y.len()];
+        let (row0, row1) = out.split_at_mut(y.len());
+        for ((r0, r1), &x) in row0.iter_mut().zip(row1.iter_mut()).zip(y) {
+            *r0 = -1.0 / x;
+            *r1 = 1.0 / (x * x);
+        }
+        out
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct InvGauss;
+impl InvGauss {
+    pub fn new() -> Self {
+        Self
+    }
+}
+impl Derivatives for InvGauss {
+    fn loglik(&self, p: &[f64], y: &[f64]) -> f64 {
+        let mu = p[0].max(EPS);
+        let lambda = p[1].max(EPS);
+        y.iter().map(|&v| invgauss_logpdf(v, mu, lambda)).sum()
+    }
+    fn n_params(&self) -> usize {
+        2
+    }
+    fn setics(&self, _y: &[f64], _: &[f64]) -> Vec<f64> {
+        // Reference qinvgauss_cp starts optim at c(1, 1).
+        vec![1.0, 1.0]
+    }
+    fn valid_params(&self, p: &[f64]) -> bool {
+        p.len() == 2 && p.iter().all(|v| v.is_finite() && *v > 0.0)
+    }
+    fn score(&self, p: &[f64], y: &[f64]) -> Vec<f64> {
+        let mu = p[0];
+        let lambda = p[1];
+        let mu2 = mu * mu;
+        let mu3 = mu2 * mu;
+        let mut dmu = 0.0;
+        let mut dl = 0.0;
+        for &x in y {
+            let d = x - mu;
+            dmu += lambda * d / mu3;
+            dl += 0.5 / lambda - d * d / (2.0 * mu2 * x);
+        }
+        vec![dmu, dl]
+    }
+    fn hessian(&self, p: &[f64], y: &[f64]) -> Vec<f64> {
+        let mu = p[0];
+        let lambda = p[1];
+        let mu2 = mu * mu;
+        let mu3 = mu2 * mu;
+        let mu4 = mu3 * mu;
+        let mut dmm = 0.0;
+        let mut dml = 0.0;
+        for &x in y {
+            dmm += lambda * (2.0 * mu - 3.0 * x) / mu4;
+            dml += (x - mu) / mu3;
+        }
+        vec![dmm, dml, dml, -(y.len() as f64) * 0.5 / (lambda * lambda)]
+    }
+    fn third_derivatives(&self, p: &[f64], y: &[f64]) -> Vec<f64> {
+        let mu = p[0];
+        let lambda = p[1];
+        let mu4 = mu.powi(4);
+        let mu5 = mu.powi(5);
+        let mut dmmm = 0.0;
+        let mut dmml = 0.0;
+        for &x in y {
+            dmmm += 6.0 * lambda * (2.0 * x - mu) / mu5;
+            dmml += (2.0 * mu - 3.0 * x) / mu4;
+        }
+        let dlll = (y.len() as f64) / (lambda * lambda * lambda);
+        vec![dmmm, dmml, dmml, 0.0, dmml, 0.0, 0.0, dlll]
+    }
+    fn mixed_derivatives(&self, p: &[f64], y: &[f64]) -> Vec<f64> {
+        let mu = p[0];
+        let lambda = p[1];
+        let mu2 = mu * mu;
+        let mu3 = mu2 * mu;
+        let mut out = vec![0.0; 2 * y.len()];
+        let (row0, row1) = out.split_at_mut(y.len());
+        for ((r0, r1), &x) in row0.iter_mut().zip(row1.iter_mut()).zip(y) {
+            *r0 = lambda / mu3;
+            *r1 = -0.5 / mu2 + 0.5 / (x * x);
+        }
+        out
     }
 }
 

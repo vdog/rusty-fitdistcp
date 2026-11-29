@@ -739,6 +739,120 @@ pub fn predict<
     .with_ru(&model, req, &mle.ml_params, None, None)
 }
 
+/// Fit an inverse-gamma model with the reference `qinvgamma_cp` mean convention.
+///
+/// The reference reports `cp_mean = Inf` whenever means are selected: posterior
+/// integration over the inverse-gamma shape makes the predictive mean infinite,
+/// even though the MLE mean is finite when `shape > 1`. The generic DMGS mean
+/// correction cannot represent that sentinel, so this thin entry point keeps
+/// the shared fit/prediction path and applies only the reference mean override.
+pub fn predict_invgamma(
+    model: crate::models::InvGamma,
+    req: &PredictionRequest,
+    init: &[f64],
+) -> FitResult {
+    let mut result = predict(model, req, init);
+    result.cp_mean = f64::INFINITY;
+    result
+}
+
+#[derive(Debug, Clone, Copy)]
+struct InvGaussDensityPrior;
+
+impl crate::models::Derivatives for InvGaussDensityPrior {
+    fn loglik(&self, params: &[f64], y: &[f64]) -> f64 {
+        crate::models::Derivatives::loglik(&crate::models::InvGauss, params, y)
+    }
+    fn n_params(&self) -> usize {
+        2
+    }
+    fn setics(&self, y: &[f64], init: &[f64]) -> Vec<f64> {
+        crate::models::Derivatives::setics(&crate::models::InvGauss, y, init)
+    }
+    fn valid_params(&self, params: &[f64]) -> bool {
+        crate::models::Derivatives::valid_params(&crate::models::InvGauss, params)
+    }
+    fn score(&self, params: &[f64], y: &[f64]) -> Vec<f64> {
+        crate::models::Derivatives::score(&crate::models::InvGauss, params, y)
+    }
+    fn hessian(&self, params: &[f64], y: &[f64]) -> Vec<f64> {
+        crate::models::Derivatives::hessian(&crate::models::InvGauss, params, y)
+    }
+    fn third_derivatives(&self, params: &[f64], y: &[f64]) -> Vec<f64> {
+        crate::models::Derivatives::third_derivatives(&crate::models::InvGauss, params, y)
+    }
+    fn mixed_derivatives(&self, params: &[f64], y: &[f64]) -> Vec<f64> {
+        crate::models::Derivatives::mixed_derivatives(&crate::models::InvGauss, params, y)
+    }
+}
+
+impl crate::dmgs::DmgsModel for InvGaussDensityPrior {
+    fn pdf(&self, x: f64, params: &[f64]) -> f64 {
+        <crate::models::InvGauss as crate::dmgs::DmgsModel>::pdf(
+            &crate::models::InvGauss,
+            x,
+            params,
+        )
+    }
+    fn cdf(&self, x: f64, params: &[f64]) -> f64 {
+        <crate::models::InvGauss as crate::dmgs::DmgsModel>::cdf(
+            &crate::models::InvGauss,
+            x,
+            params,
+        )
+    }
+    fn quantile(&self, p: f64, params: &[f64]) -> f64 {
+        <crate::models::InvGauss as crate::dmgs::DmgsModel>::quantile(
+            &crate::models::InvGauss,
+            p,
+            params,
+        )
+    }
+    fn log_prior_slope(&self, params: &[f64]) -> Vec<f64> {
+        // The reference density subroutine (`dinvgausssub`) uses the documented
+        // type-1 prior pi(mu, shape) proportional to 1/shape. Its quantile
+        // wrapper has the opposite type-1/type-2 slope assignment; `predict`
+        // below already evaluates quantiles and means with that wrapper slope.
+        vec![0.0, -1.0 / params[1]]
+    }
+    fn density_first_derivs(&self, params: &[f64], x: f64) -> Vec<f64> {
+        <crate::models::InvGauss as crate::dmgs::DmgsModel>::density_first_derivs(
+            &crate::models::InvGauss,
+            params,
+            x,
+        )
+    }
+    fn density_second_derivs(&self, params: &[f64], x: f64) -> Vec<f64> {
+        <crate::models::InvGauss as crate::dmgs::DmgsModel>::density_second_derivs(
+            &crate::models::InvGauss,
+            params,
+            x,
+        )
+    }
+}
+
+/// Fit an inverse-Gaussian model with the reference's type-1 prior split.
+///
+/// `qinvgauss_cp` uses `(-1/mu, -1/shape)` for quantiles and means, while
+/// `dinvgausssub` uses `(0, -1/shape)` for predictive densities. The generic
+/// single-prior path cannot represent that reference inconsistency, so this
+/// entry point recomputes only the density correction with the documented
+/// scale-only density prior.
+pub fn predict_invgauss(
+    model: crate::models::InvGauss,
+    req: &PredictionRequest,
+    init: &[f64],
+) -> FitResult {
+    use crate::dmgs::DmgsIntegrator;
+    use crate::mle::fit;
+
+    let mut result = predict(model, req, init);
+    let mle = fit(&model, &req.y, init);
+    result.cp_pdf =
+        DmgsIntegrator::new(InvGaussDensityPrior).cp_pdf(&mle.ml_params, &req.y, &req.x);
+    result
+}
+
 /// Fit a **GEV** model and build the CP prediction result, applying the
 /// reference's negative-shape handling (§3, §4.4).
 ///

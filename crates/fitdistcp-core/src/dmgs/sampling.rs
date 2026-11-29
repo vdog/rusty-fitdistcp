@@ -12,6 +12,7 @@
 use nalgebra::DMatrix;
 
 use crate::dmgs::{DmgsModel, Integrator};
+use crate::models::extended::{InvGamma, InvGauss, LnormDmgs, NormDmgs};
 use crate::models::{
     Cauchy, CauchyP1, ExpP1, Exponential, FrechetK1, FrechetP2K1, Gamma, GammaScale, GenExtreme,
     GenExtremeP1, GenExtremeP12, GenExtremeP123, GenExtremeP1N, GenPareto, GevK3, GevP1K3, GnormK3,
@@ -613,6 +614,44 @@ impl_r2_scale_posterior!(LogisP1);
 impl_r2_scale_posterior!(CauchyP1);
 impl_r2_scale_posterior!(GumbelP1);
 impl_r2_scale_posterior!(LstP1K3);
+
+impl PosteriorDensity for NormDmgs {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        scale2_prior(params)
+    }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![1]
+    }
+}
+
+impl PosteriorDensity for LnormDmgs {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        scale2_prior(params)
+    }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![1]
+    }
+}
+
+impl PosteriorDensity for InvGamma {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        positive_log_prior(params, &[0, 1])
+    }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![0, 1]
+    }
+}
+
+impl PosteriorDensity for InvGauss {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        // Reference invgauss_logf(prior="type 1") subtracts only log(shape);
+        // prior="type 2" subtracts both log(mean) and log(shape).
+        positive_log_prior(params, &[1])
+    }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![0, 1]
+    }
+}
 
 /// Seeded posterior sampler.
 ///

@@ -390,7 +390,8 @@ pub use cauchy_p1::CauchyP1;
 pub use exp_p1::ExpP1;
 pub use expon::Exponential;
 pub use extended::{
-    Cauchy, FrechetK1, GevK3, GnormK3, HalfNormal, Logistic, LstK3, ParetoK2, Uniform,
+    Cauchy, FrechetK1, GevK3, GnormK3, HalfNormal, InvGamma, InvGauss, LnormDmgs, Logistic, LstK3,
+    NormDmgs, ParetoK2, Uniform,
 };
 pub use frechet_p2k1::FrechetP2K1;
 pub use gamma::{Gamma, GammaScale};
