@@ -81,13 +81,13 @@ use pyo3::Py;
 
 use fitdistcp_core::api::{
     predict, predict_analytic, predict_gamma, predict_gev, predict_gev_p1, predict_gev_p12,
-    predict_gpd, predict_norm_p1, AnalyticModel, FitResult, NormP1Result, PredictionRequest,
-    RuConfig,
+    predict_gpd, predict_norm_p1, AnalyticModel, DiagnosticsRequest, FitResult, NormP1Result,
+    PredictionRequest, RuConfig,
 };
 use fitdistcp_core::dmgs::DmgsModel;
 use fitdistcp_core::models::{
-    Exponential, Gamma, GenExtreme, GenExtremeP1, GenExtremeP12, GenPareto, Gumbel, LogNormal,
-    Normal, NormalP1, Weibull,
+    Exponential, Gamma, GammaScale, GenExtreme, GenExtremeP1, GenExtremeP12, GenPareto, Gumbel,
+    LogNormal, Normal, NormalP1, Weibull,
 };
 
 // ---------------------------------------------------------------------------
@@ -238,6 +238,22 @@ fn ppf_dict_norm_p1<'py>(
     put_arr(py, &d, "predictedparameter", r.predictedparameter.clone())?;
     put_arr(py, &d, "adjustedx", r.adjustedx.clone())?;
     d.set_item("ml_value", r.ml_value)?;
+    match r.waic1 {
+        Some(v) => put_arr(py, &d, "waic1", v.to_vec())?,
+        None => d.set_item("waic1", py.None())?,
+    }
+    match r.waic2 {
+        Some(v) => put_arr(py, &d, "waic2", v.to_vec())?,
+        None => d.set_item("waic2", py.None())?,
+    }
+    match r.ml_oos_logscore {
+        Some(v) => d.set_item("ml_oos_logscore", v)?,
+        None => d.set_item("ml_oos_logscore", py.None())?,
+    }
+    match r.cp_oos_logscore {
+        Some(v) => d.set_item("cp_oos_logscore", v)?,
+        None => d.set_item("cp_oos_logscore", py.None())?,
+    }
     d.set_item("muhat0", r.muhat0)?;
     d.set_item("cp_method", cp_method)?;
     Ok(d)
@@ -526,6 +542,45 @@ const PWM_NOT_SELECTED: &str = "pwm not selected";
 /// The reference placeholder for an unselected `extramodels` result.
 const EXTRAMODELS_NOT_SELECTED: &str = "extramodels not selected";
 
+fn diagnostics_request(waicscores: bool, logscores: bool) -> DiagnosticsRequest {
+    DiagnosticsRequest {
+        waic: waicscores,
+        logscores,
+    }
+}
+
+fn apply_fit_diagnostics<M>(
+    result: FitResult,
+    model: &M,
+    req: &PredictionRequest,
+    cfg: DiagnosticsRequest,
+) -> FitResult
+where
+    M: fitdistcp_core::dmgs::DmgsModel
+        + fitdistcp_core::logscores::DiagnosticsLogScores
+        + fitdistcp_core::waic::DiagnosticsWaic
+        + Clone
+        + Sync,
+{
+    if cfg.waic || cfg.logscores {
+        result.with_diagnostics(model, req, &cfg)
+    } else {
+        result
+    }
+}
+
+fn apply_gamma_diagnostics(
+    result: FitResult,
+    req: &PredictionRequest,
+    cfg: DiagnosticsRequest,
+) -> FitResult {
+    if !(cfg.waic || cfg.logscores) {
+        return result;
+    }
+    let scale_params = vec![result.ml_params[0], 1.0 / result.ml_params[1]];
+    result.with_diagnostics_at_params(&GammaScale, req, &cfg, &scale_params, &[1.0, 1.0])
+}
+
 /// Insert the reference `maic` 3-vector `[ml_value, -nparams, ml_value - nparams]`.
 fn put_maic<'py>(
     py: Python<'py>,
@@ -732,12 +787,14 @@ fn ppf_norm_ref<'py>(
     ru_nsamples: usize,
     unbiasedv: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let _ = (means, waicscores, logscores, ru, ru_nsamples);
+    let _ = means;
+    let diagnostics = diagnostics_request(waicscores, logscores);
     let x = x.as_slice()?.to_vec();
     let p = p.as_slice()?.to_vec();
     let mut req = make_request(x.clone(), Vec::new(), p, None, None, None, None);
     req.ru = ru_config(ru, ru_nsamples);
     let r = predict_analytic(AnalyticModel::Norm, &req, &[0.0, 1.0], false);
+    let r = apply_fit_diagnostics(r, &Normal, &req, diagnostics);
     let d = ref_ppf_dict(py, &r, Normal, &x, ANALYTIC_CPMETHOD)?;
     // norm-specific extras.
     d.set_item("uv_params", UNBIASEDV_NOT_SELECTED)?;
@@ -841,12 +898,14 @@ fn ppf_expon_ref<'py>(
     ru: bool,
     ru_nsamples: usize,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let _ = (means, waicscores, logscores, ru, ru_nsamples);
+    let _ = means;
+    let diagnostics = diagnostics_request(waicscores, logscores);
     let x = x.as_slice()?.to_vec();
     let p = p.as_slice()?.to_vec();
     let mut req = make_request(x.clone(), x.clone(), p, None, None, None, None);
     req.ru = ru_config(ru, ru_nsamples);
     let r = predict_analytic(AnalyticModel::Expon, &req, &[1.0], false);
+    let r = apply_fit_diagnostics(r, &Exponential, &req, diagnostics);
     ref_ppf_dict(py, &r, Exponential, &x, ANALYTIC_CPMETHOD)
 }
 
@@ -946,12 +1005,14 @@ fn ppf_lnorm_ref<'py>(
     ru: bool,
     ru_nsamples: usize,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let _ = (means, waicscores, logscores, dmgs, ru, ru_nsamples);
+    let _ = (means, dmgs);
+    let diagnostics = diagnostics_request(waicscores, logscores);
     let x = x.as_slice()?.to_vec();
     let p = p.as_slice()?.to_vec();
     let mut req = make_request(x.clone(), Vec::new(), p, None, None, None, None);
     req.ru = ru_config(ru, ru_nsamples);
     let r = predict_analytic(AnalyticModel::Lnorm, &req, &[0.0, 1.0], false);
+    let r = apply_fit_diagnostics(r, &LogNormal, &req, diagnostics);
     ref_ppf_dict(py, &r, LogNormal, &x, ANALYTIC_CPMETHOD)
 }
 
@@ -1055,12 +1116,14 @@ fn ppf_gumbel_ref<'py>(
     ru: bool,
     ru_nsamples: usize,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let _ = (means, waicscores, logscores, dmgs, ru, ru_nsamples);
+    let _ = (means, dmgs);
+    let diagnostics = diagnostics_request(waicscores, logscores);
     let x = x.as_slice()?.to_vec();
     let p = p.as_slice()?.to_vec();
     let mut req = make_request(x.clone(), x.clone(), p, None, None, None, None);
     req.ru = ru_config(ru, ru_nsamples);
     let r = predict(Gumbel, &req, &[0.0, 1.0]);
+    let r = apply_fit_diagnostics(r, &Gumbel, &req, diagnostics);
     ref_ppf_dict(py, &r, Gumbel, &x, RHP_DMGS_CPMETHOD)
 }
 
@@ -1160,12 +1223,14 @@ fn ppf_weibull_ref<'py>(
     ru: bool,
     ru_nsamples: usize,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let _ = (means, waicscores, logscores, dmgs, ru, ru_nsamples);
+    let _ = (means, dmgs);
+    let diagnostics = diagnostics_request(waicscores, logscores);
     let x = x.as_slice()?.to_vec();
     let p = p.as_slice()?.to_vec();
     let mut req = make_request(x.clone(), x.clone(), p, None, None, None, None);
     req.ru = ru_config(ru, ru_nsamples);
     let r = predict(Weibull, &req, &[1.0, 1.0]);
+    let r = apply_fit_diagnostics(r, &Weibull, &req, diagnostics);
     ref_ppf_dict(py, &r, Weibull, &x, RHP_DMGS_CPMETHOD)
 }
 
@@ -1269,23 +1334,14 @@ fn ppf_gamma_ref<'py>(
     prior: &str,
     aderivs: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let _ = (
-        fd1,
-        fd2,
-        means,
-        waicscores,
-        logscores,
-        dmgs,
-        ru,
-        ru_nsamples,
-        prior,
-        aderivs,
-    );
+    let _ = (fd1, fd2, means, dmgs, ru, ru_nsamples, prior, aderivs);
     let x = x.as_slice()?.to_vec();
     let p = p.as_slice()?.to_vec();
     let mut req = make_request(x.clone(), x.clone(), p, None, None, None, None);
     req.ru = ru_config(ru, ru_nsamples);
+    let diagnostics = diagnostics_request(waicscores, logscores);
     let r = predict_gamma(&req, &[1.0, 1.0]);
+    let r = apply_gamma_diagnostics(r, &req, diagnostics);
     ref_ppf_dict(py, &r, Gamma, &x, ADHOC_DMGS_CPMETHOD)
 }
 
@@ -1376,7 +1432,7 @@ fn rvs_gamma_ref<'py>(
 
 /// Reference `genextreme.ppf`.
 #[pyfunction]
-#[pyo3(signature = (x, p, ics=None, fdalpha=0.01, means=false, waicscores=false, extramodels=false, pdf=false, customprior=0.0, dmgs=true, ru=false, ru_nsamples=100000))]
+#[pyo3(signature = (x, p, ics=None, fdalpha=0.01, means=false, waicscores=false, extramodels=false, pdf=false, customprior=0.0, dmgs=true, ru=false, ru_nsamples=100000, logscores=false))]
 #[allow(clippy::too_many_arguments)]
 fn ppf_genextreme_ref<'py>(
     py: Python<'py>,
@@ -1392,11 +1448,11 @@ fn ppf_genextreme_ref<'py>(
     dmgs: bool,
     ru: bool,
     ru_nsamples: usize,
+    logscores: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     let _ = (
         ics,
         means,
-        waicscores,
         extramodels,
         pdf,
         customprior,
@@ -1408,7 +1464,9 @@ fn ppf_genextreme_ref<'py>(
     let p = p.as_slice()?.to_vec();
     let mut req = make_request(x.clone(), x.clone(), p, None, None, None, None);
     req.ru = ru_config(ru, ru_nsamples);
+    let diagnostics = diagnostics_request(waicscores, logscores);
     let r = predict_gev(GenExtreme, &req, &[0.0, 1.0, 0.0], fdalpha);
+    let r = apply_fit_diagnostics(r, &GenExtreme, &req, diagnostics);
     let shape = r.ml_params.get(2).copied().unwrap_or(0.0);
     let d = ref_ppf_dict(py, &r, GenExtreme, &x, CRHPFLAT_DMGS_CPMETHOD)?;
     // genextreme-specific extras.
@@ -1514,7 +1572,7 @@ fn rvs_genextreme_ref<'py>(
 
 /// Reference `genpareto.ppf`.
 #[pyfunction]
-#[pyo3(signature = (x, p, kloc=0.0, ics=None, fdalpha=0.01, customprior=0.0, minxi=-1.0, maxxi=2.0, means=false, waicscores=false, extramodels=false, pdf=false, dmgs=true, ru=false, ru_nsamples=100000))]
+#[pyo3(signature = (x, p, kloc=0.0, ics=None, fdalpha=0.01, customprior=0.0, minxi=-1.0, maxxi=2.0, means=false, waicscores=false, extramodels=false, pdf=false, dmgs=true, ru=false, ru_nsamples=100000, logscores=false))]
 #[allow(clippy::too_many_arguments)]
 fn ppf_genpareto_ref<'py>(
     py: Python<'py>,
@@ -1533,6 +1591,7 @@ fn ppf_genpareto_ref<'py>(
     dmgs: bool,
     ru: bool,
     ru_nsamples: usize,
+    logscores: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     let _ = (
         kloc,
@@ -1542,7 +1601,6 @@ fn ppf_genpareto_ref<'py>(
         minxi,
         maxxi,
         means,
-        waicscores,
         extramodels,
         pdf,
         dmgs,
@@ -1556,7 +1614,9 @@ fn ppf_genpareto_ref<'py>(
     // Phase 2 (Issue 2): seed the GPD scale from `setics` (the data's own sd)
     // instead of the hard-coded 1.0, so dollar-scale data fits without NaN.
     let init = GenPareto.setics(&req.y, &[0.0, 0.0]);
+    let diagnostics = diagnostics_request(waicscores, logscores);
     let r = predict_gpd(GenPareto, &req, &init);
+    let r = apply_fit_diagnostics(r, &GenPareto, &req, diagnostics);
     let shape = r.ml_params.get(1).copied().unwrap_or(0.0);
     let d = ref_ppf_dict(py, &r, GenPareto, &x, CRHPFLAT_DMGS_CPMETHOD)?;
     // genpareto-specific extras.
@@ -1690,7 +1750,7 @@ fn rvs_genpareto_ref<'py>(
 
 /// Reference `genextreme_p1.ppf`.
 #[pyfunction]
-#[pyo3(signature = (x, t, t0=None, n0=None, p=None, ics=None, fdalpha=0.01, minxi=-1.0, maxxi=1.0, means=false, waicscores=false, extramodels=false, pdf=false, dmgs=true, ru=false, ru_nsamples=100000, predictordata=true, centering=true))]
+#[pyo3(signature = (x, t, t0=None, n0=None, p=None, ics=None, fdalpha=0.01, minxi=-1.0, maxxi=1.0, means=false, waicscores=false, extramodels=false, pdf=false, dmgs=true, ru=false, ru_nsamples=100000, predictordata=true, centering=true, logscores=false))]
 #[allow(clippy::too_many_arguments)]
 fn ppf_genextreme_p1_ref<'py>(
     py: Python<'py>,
@@ -1712,13 +1772,13 @@ fn ppf_genextreme_p1_ref<'py>(
     ru_nsamples: usize,
     predictordata: bool,
     centering: bool,
+    logscores: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     let _ = (
         ics,
         minxi,
         maxxi,
         means,
-        waicscores,
         extramodels,
         pdf,
         dmgs,
@@ -1738,7 +1798,9 @@ fn ppf_genextreme_p1_ref<'py>(
     let mean_t = model.mean_t();
     let mut req = make_request(x.clone(), x.clone(), p, None, None, None, None);
     req.ru = ru_config(ru, ru_nsamples);
+    let diagnostics = diagnostics_request(waicscores, logscores);
     let raw_fit = predict_gev_p1(&model, &req, &[0.0, 0.0, 1.0, 0.0], fdalpha);
+    let raw_fit = apply_fit_diagnostics(raw_fit, &model, &req, diagnostics);
     let shape = raw_fit.ml_params.get(3).copied().unwrap_or(0.0);
     let a = raw_fit.ml_params[0];
     let b = raw_fit.ml_params[1];
@@ -1937,7 +1999,7 @@ fn rvs_genextreme_p1_ref<'py>(
 
 /// Reference `genextreme_p12.ppf`.
 #[pyfunction]
-#[pyo3(signature = (x, t1, t2, t01=None, t02=None, n01=None, n02=None, p=None, ics=None, fdalpha=0.01, minxi=-1.0, maxxi=1.0, means=false, waicscores=false, extramodels=false, pdf=false, dmgs=true, ru=false, ru_nsamples=100000, predictordata=true, centering=true))]
+#[pyo3(signature = (x, t1, t2, t01=None, t02=None, n01=None, n02=None, p=None, ics=None, fdalpha=0.01, minxi=-1.0, maxxi=1.0, means=false, waicscores=false, extramodels=false, pdf=false, dmgs=true, ru=false, ru_nsamples=100000, predictordata=true, centering=true, logscores=false))]
 #[allow(clippy::too_many_arguments)]
 fn ppf_genextreme_p12_ref<'py>(
     py: Python<'py>,
@@ -1962,13 +2024,13 @@ fn ppf_genextreme_p12_ref<'py>(
     ru_nsamples: usize,
     predictordata: bool,
     centering: bool,
+    logscores: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     let _ = (
         ics,
         minxi,
         maxxi,
         means,
-        waicscores,
         extramodels,
         pdf,
         dmgs,
@@ -1991,7 +2053,9 @@ fn ppf_genextreme_p12_ref<'py>(
     let mean_t2 = model.mean_t2();
     let mut req = make_request(x.clone(), x.clone(), p, None, None, None, None);
     req.ru = ru_config(ru, ru_nsamples);
+    let diagnostics = diagnostics_request(waicscores, logscores);
     let raw_fit = predict_gev_p12(&model, &req, &[0.0, 0.0, 0.0, 0.0, 0.0], fdalpha);
+    let raw_fit = apply_fit_diagnostics(raw_fit, &model, &req, diagnostics);
     let shape = raw_fit.ml_params.get(4).copied().unwrap_or(0.0);
     let a = raw_fit.ml_params[0];
     let b = raw_fit.ml_params[1];
@@ -2380,7 +2444,8 @@ fn rvs_norm<'py>(
 /// distribution), not the DMGS expansion. The predictor is centered by its mean
 /// and the prediction point is resolved via `maket0`.
 #[pyfunction]
-#[pyo3(signature = (x, p, t=None, t0=None, n0=None, means=None))]
+#[pyo3(signature = (x, p, t=None, t0=None, n0=None, means=None, waicscores=false, logscores=false))]
+#[allow(clippy::too_many_arguments)]
 fn ppf_norm_p1<'py>(
     py: Python<'py>,
     x: PyReadonlyArray1<'py, f64>,
@@ -2389,6 +2454,8 @@ fn ppf_norm_p1<'py>(
     t0: Option<f64>,
     n0: Option<f64>,
     means: Option<PyReadonlyArray1<'py, f64>>,
+    waicscores: bool,
+    logscores: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     let x = x.as_slice()?.to_vec();
     let p = p.as_slice()?.to_vec();
@@ -2401,7 +2468,8 @@ fn ppf_norm_p1<'py>(
     let model = NormalP1::new(t, t0, n0.unwrap_or(1.0));
     let mean_t = model.mean_t();
     let req = make_request(x.clone(), x, p, None, None, None, None);
-    let r = predict_norm_p1(&model, &req);
+    let diagnostics = diagnostics_request(waicscores, logscores);
+    let r = predict_norm_p1(&model, &req).with_diagnostics(&model, &req, &diagnostics);
     ppf_dict_norm_p1(py, &r, mean_t, ANALYTIC_CPMETHOD)
 }
 

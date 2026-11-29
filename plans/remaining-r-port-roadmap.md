@@ -1,6 +1,6 @@
 # Remaining R Port — Roadmap
 
-Status: **plan for review**. This document is the single source of truth for the
+Status: **in progress** (R1 implemented). This document is the single source of truth for the
 work that remains to reach feature parity with the reference R package
 (`fitdistcp` v0.2.3, vendored read-only at `tools/fitdistcp-ref/`).
 
@@ -35,11 +35,12 @@ The 11 implemented families are complete, including posterior sampling:
 
 What is **not** ported:
 
-1. **Diagnostics on the existing 11.** `make_waic` and the leave-one-out log
-   scores exist in the core (`waic.rs`, `logscores.rs`) but the bindings still
-   return the reference placeholder strings (`"waicscores not selected"`,
-   `"logscores not selected"`). `FitResult::waic1`/`waic2`/`ml_oos_logscore`/
-   `cp_oos_logscore` are always `None`.
+1. ~~**Diagnostics on the existing 11.**~~ Implemented in R1: WAIC and
+   leave-one-out log scores are wired through core plus the R and Python
+   bindings. The reference does not expose log scores for the GEV/GPD/GEV
+   predictor families; the port computes finite generic DMGS scores there
+   (except the documented GPD CP score, which remains `NaN`) and the golden
+   fixture records those reference gaps as null.
 2. **26 model families** (listed in §4).
 3. **Optional outputs**: `boot`/`nboot`, `pwm`, `customprior`/`extramodels`.
 4. **Model selection**: `ms_flat_1tail`, `ms_flat_2tail`, `ms_predictors_1tail`,
@@ -89,7 +90,7 @@ impl FitResult {
     /// Populate `waic1`, `waic2`, `ml_oos_logscore`, `cp_oos_logscore`.
     pub fn with_diagnostics<M>(mut self, model: &M, req: &PredictionRequest,
                                cfg: &DiagnosticsRequest) -> Self
-    where M: DmgsModel + PosteriorDensity + Copy + Sync;
+    where M: DmgsModel + DiagnosticsLogScores + DiagnosticsWaic + Clone + Sync;
 }
 ```
 
@@ -135,8 +136,10 @@ Rules:
 
 ### 3.4 Acceptance
 
-- All 11 families return finite `waic1`/`waic2` and log scores within the
-  documented tolerance.
+- All 11 families return finite `waic1`/`waic2`; the eight families whose
+  reference implements log scores match them within the documented tolerance,
+  and the remaining generic-DMGS log scores are finite except the documented
+  GPD CP `NaN`.
 - `waicscores = FALSE` / `logscores = FALSE` output is byte-identical to today.
 
 ## 4. Phase R2 — The 26 missing families, in groups

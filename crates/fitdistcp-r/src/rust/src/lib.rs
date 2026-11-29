@@ -86,12 +86,13 @@ use extendr_api::prelude::*;
 
 use fitdistcp_core::api::{
     predict, predict_analytic, predict_gamma, predict_gev, predict_gev_p1, predict_gev_p12,
-    predict_gpd, predict_norm_p1, AnalyticModel, FitResult, NormP1Result, PredictionRequest, RuConfig,
+    predict_gpd, predict_norm_p1, AnalyticModel, DiagnosticsRequest, FitResult, NormP1Result,
+    PredictionRequest, RuConfig,
 };
 use fitdistcp_core::dmgs::DmgsModel;
 use fitdistcp_core::models::{
-    Exponential, Gamma, GenExtreme, GenExtremeP1, GenExtremeP12, GenPareto, Gumbel, LogNormal,
-    Normal, NormalP1, Weibull,
+    Exponential, Gamma, GammaScale, GenExtreme, GenExtremeP1, GenExtremeP12, GenPareto, Gumbel,
+    LogNormal, Normal, NormalP1, Weibull,
 };
 
 // ---------------------------------------------------------------------------
@@ -345,6 +346,20 @@ fn gev_p12_predictordata(
     (predicted, adjusted)
 }
 
+fn waic_robj(value: Option<[f64; 3]>) -> Robj {
+    match value {
+        Some(v) => doubles(v.to_vec()).into(),
+        None => WAICSCORES_NOT_SELECTED.into(),
+    }
+}
+
+fn logscore_robj(value: Option<f64>) -> Robj {
+    match value {
+        Some(v) => v.into(),
+        None => LOGSCORES_NOT_SELECTED.into(),
+    }
+}
+
 /// Build the reference `qnorm_p1_cp` return list from a [`NormP1Result`].
 ///
 /// The reference `qnorm_p1_cp` returns `ml_params` (decentered), `ml_value`,
@@ -386,10 +401,10 @@ fn q_cp_list_norm_p1(r: &NormP1Result, mean_t: f64, cp_method: &str) -> List {
             doubles(r.cp_quantiles.clone()).into(),
             ru_robj(&r.ru_quantiles),
             maic.into(),
-            WAICSCORES_NOT_SELECTED.into(),
-            WAICSCORES_NOT_SELECTED.into(),
-            LOGSCORES_NOT_SELECTED.into(),
-            LOGSCORES_NOT_SELECTED.into(),
+            waic_robj(r.waic1),
+            waic_robj(r.waic2),
+            logscore_robj(r.ml_oos_logscore),
+            logscore_robj(r.cp_oos_logscore),
             r.muhat0.into(),
             r.muhat0.into(),
             cp_method.into(),
@@ -521,10 +536,10 @@ fn q_cp_list(r: &FitResult, cp_method: &str, extra: Vec<(&str, Robj)>) -> List {
         doubles(r.cp_quantiles.clone()).into(),
         ru_robj(&r.ru_quantiles),
         make_maic(ml_value(r), r.ml_params.len()).into(),
-        WAICSCORES_NOT_SELECTED.into(),
-        WAICSCORES_NOT_SELECTED.into(),
-        LOGSCORES_NOT_SELECTED.into(),
-        LOGSCORES_NOT_SELECTED.into(),
+        waic_robj(r.waic1),
+        waic_robj(r.waic2),
+        logscore_robj(r.ml_oos_logscore),
+        logscore_robj(r.cp_oos_logscore),
         f64::NAN.into(),
         f64::NAN.into(),
         cp_method.into(),
@@ -693,6 +708,45 @@ fn with_ru(req: &mut PredictionRequest, rust: bool, nsamples: usize) {
     req.ru = if rust { sampler_cfg(nsamples) } else { None };
 }
 
+fn diagnostics_request(waicscores: bool, logscores: bool) -> DiagnosticsRequest {
+    DiagnosticsRequest {
+        waic: waicscores,
+        logscores,
+    }
+}
+
+fn apply_fit_diagnostics<M>(
+    result: FitResult,
+    model: &M,
+    req: &PredictionRequest,
+    cfg: DiagnosticsRequest,
+) -> FitResult
+where
+    M: fitdistcp_core::dmgs::DmgsModel
+        + fitdistcp_core::logscores::DiagnosticsLogScores
+        + fitdistcp_core::waic::DiagnosticsWaic
+        + Clone
+        + Sync,
+{
+    if cfg.waic || cfg.logscores {
+        result.with_diagnostics(model, req, &cfg)
+    } else {
+        result
+    }
+}
+
+fn apply_gamma_diagnostics(
+    result: FitResult,
+    req: &PredictionRequest,
+    cfg: DiagnosticsRequest,
+) -> FitResult {
+    if !(cfg.waic || cfg.logscores) {
+        return result;
+    }
+    let scale_params = vec![result.ml_params[0], 1.0 / result.ml_params[1]];
+    result.with_diagnostics_at_params(&GammaScale, req, &cfg, &scale_params, &[1.0, 1.0])
+}
+
 /// Evaluate a model CDF at each prediction point using the given parameters.
 fn cdf_at<M: fitdistcp_core::dmgs::DmgsModel>(model: &M, params: &[f64], x: &[f64]) -> Vec<f64> {
     x.iter().map(|&xi| model.cdf(xi, params)).collect()
@@ -714,7 +768,17 @@ fn cdf_at<M: fitdistcp_core::dmgs::DmgsModel>(model: &M, params: &[f64], x: &[f6
 
 /// Normal CP quantiles (reference `qnorm_cp`).
 #[extendr]
-fn qnorm_cp(x: Robj, p: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+fn qnorm_cp(
+    x: Robj,
+    p: Robj,
+    waicscores: Robj,
+    logscores: Robj,
+    rust: Robj,
+    nrust: Robj,
+) -> Result<List> {
+    let waicscores = logical_flag(&waicscores);
+    let logscores = logical_flag(&logscores);
+    let diagnostics = diagnostics_request(waicscores, logscores);
     let rust = logical_flag(&rust);
     let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
     let x = real_vec(&x, "x")?;
@@ -722,6 +786,7 @@ fn qnorm_cp(x: Robj, p: Robj, rust: Robj, nrust: Robj) -> Result<List> {
     let mut req = make_request(x.clone(), x, p, None, None, None);
     with_ru(&mut req, rust, nrust);
     let r = predict_analytic(AnalyticModel::Norm, &req, &[0.0, 1.0], false);
+    let r = apply_fit_diagnostics(r, &Normal, &req, diagnostics);
     Ok(q_cp_list(&r, ANALYTIC_CPMETHOD, vec![]))
 }
 
@@ -786,7 +851,20 @@ fn tnorm_cp(method: Robj, n: Robj, x: Robj) -> Result<List> {
 /// distribution), not the DMGS expansion. The predictor is centered by its mean
 /// and the prediction point is resolved via `maket0`.
 #[extendr]
-fn qnorm_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, p: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+fn qnorm_p1_cp(
+    x: Robj,
+    t: Robj,
+    t0: Robj,
+    n0: Robj,
+    p: Robj,
+    waicscores: Robj,
+    logscores: Robj,
+    rust: Robj,
+    nrust: Robj,
+) -> Result<List> {
+    let waicscores = logical_flag(&waicscores);
+    let logscores = logical_flag(&logscores);
+    let diagnostics = diagnostics_request(waicscores, logscores);
     let rust = logical_flag(&rust);
     let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
     let x = real_vec(&x, "x")?;
@@ -800,7 +878,7 @@ fn qnorm_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, p: Robj, rust: Robj, nrust:
     let mean_t = model.mean_t();
     let mut req = make_request(x.clone(), x, p, None, None, None);
     with_ru(&mut req, rust, nrust);
-    let r = predict_norm_p1(&model, &req);
+    let r = predict_norm_p1(&model, &req).with_diagnostics(&model, &req, &diagnostics);
     Ok(q_cp_list_norm_p1(&r, mean_t, ANALYTIC_CPMETHOD))
 }
 
@@ -881,7 +959,17 @@ fn tnorm_p1_cp(n: Robj, x: Robj, t: Robj) -> Result<List> {
 
 /// GEV CP quantiles (reference `qgev_cp`).
 #[extendr]
-fn qgev_cp(x: Robj, p: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+fn qgev_cp(
+    x: Robj,
+    p: Robj,
+    waicscores: Robj,
+    logscores: Robj,
+    rust: Robj,
+    nrust: Robj,
+) -> Result<List> {
+    let waicscores = logical_flag(&waicscores);
+    let logscores = logical_flag(&logscores);
+    let diagnostics = diagnostics_request(waicscores, logscores);
     let rust = logical_flag(&rust);
     let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
     let x = real_vec(&x, "x")?;
@@ -889,6 +977,7 @@ fn qgev_cp(x: Robj, p: Robj, rust: Robj, nrust: Robj) -> Result<List> {
     let mut req = make_request(x.clone(), x, p, None, None, None);
     with_ru(&mut req, rust, nrust);
     let r = predict_gev(GenExtreme, &req, &[0.0, 1.0, 0.0], 0.01);
+    let r = apply_fit_diagnostics(r, &GenExtreme, &req, diagnostics);
     let shape = r.ml_params.get(2).copied().unwrap_or(0.0);
     let revert2ml = GenExtreme.revert2ml(shape);
     let ml_max = GenExtreme.ml_max(r.ml_params[0], r.ml_params[1], shape);
@@ -995,7 +1084,20 @@ fn tgev_cp(method: Robj, n: Robj, x: Robj) -> Result<List> {
 /// `qgev_cp`. The predictor is centered by its mean and the prediction point is
 /// resolved via `maket0`.
 #[extendr]
-fn qgev_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, p: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+fn qgev_p1_cp(
+    x: Robj,
+    t: Robj,
+    t0: Robj,
+    n0: Robj,
+    p: Robj,
+    waicscores: Robj,
+    logscores: Robj,
+    rust: Robj,
+    nrust: Robj,
+) -> Result<List> {
+    let waicscores = logical_flag(&waicscores);
+    let logscores = logical_flag(&logscores);
+    let diagnostics = diagnostics_request(waicscores, logscores);
     let rust = logical_flag(&rust);
     let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
     let x = real_vec(&x, "x")?;
@@ -1010,6 +1112,7 @@ fn qgev_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, p: Robj, rust: Robj, nrust: 
     let mut req = make_request(x.clone(), x, p, None, None, None);
     with_ru(&mut req, rust, nrust);
     let raw_fit = predict_gev_p1(&model, &req, &[0.0, 0.0, 1.0, 0.0], 0.01);
+    let raw_fit = apply_fit_diagnostics(raw_fit, &model, &req, diagnostics);
     let shape = raw_fit.ml_params.get(3).copied().unwrap_or(0.0);
     let revert2ml = model.revert2ml(shape);
     let loc0 = model.location_prediction(raw_fit.ml_params[0], raw_fit.ml_params[1]);
@@ -1161,7 +1264,23 @@ fn tgev_p1_cp(n: Robj, x: Robj, t: Robj) -> Result<List> {
 /// `qgev_p1_cp`. The predictors are centered by their means and the prediction
 /// points are resolved via `maket0`.
 #[extendr]
-fn qgev_p12_cp(x: Robj, t1: Robj, t2: Robj, t01: Robj, t02: Robj, n01: Robj, n02: Robj, p: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+fn qgev_p12_cp(
+    x: Robj,
+    t1: Robj,
+    t2: Robj,
+    t01: Robj,
+    t02: Robj,
+    n01: Robj,
+    n02: Robj,
+    p: Robj,
+    waicscores: Robj,
+    logscores: Robj,
+    rust: Robj,
+    nrust: Robj,
+) -> Result<List> {
+    let waicscores = logical_flag(&waicscores);
+    let logscores = logical_flag(&logscores);
+    let diagnostics = diagnostics_request(waicscores, logscores);
     let rust = logical_flag(&rust);
     let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
     let x = real_vec(&x, "x")?;
@@ -1182,6 +1301,7 @@ fn qgev_p12_cp(x: Robj, t1: Robj, t2: Robj, t01: Robj, t02: Robj, n01: Robj, n02
     let mut req = make_request(x.clone(), x, p, None, None, None);
     with_ru(&mut req, rust, nrust);
     let raw_fit = predict_gev_p12(&model, &req, &[0.0, 0.0, 0.0, 0.0, 0.0], 0.01);
+    let raw_fit = apply_fit_diagnostics(raw_fit, &model, &req, diagnostics);
     let shape = raw_fit.ml_params.get(4).copied().unwrap_or(0.0);
     let revert2ml = model.revert2ml(shape);
     let loc0 = model.location_prediction(raw_fit.ml_params[0], raw_fit.ml_params[1]);
@@ -1349,7 +1469,17 @@ fn tgev_p12_cp(n: Robj, x: Robj, t1: Robj, t2: Robj) -> Result<List> {
 
 /// GPD CP quantiles (reference `qgpd_k1_cp`).
 #[extendr]
-fn qgpd_k1_cp(x: Robj, p: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+fn qgpd_k1_cp(
+    x: Robj,
+    p: Robj,
+    waicscores: Robj,
+    logscores: Robj,
+    rust: Robj,
+    nrust: Robj,
+) -> Result<List> {
+    let waicscores = logical_flag(&waicscores);
+    let logscores = logical_flag(&logscores);
+    let diagnostics = diagnostics_request(waicscores, logscores);
     let rust = logical_flag(&rust);
     let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
     let x = real_vec(&x, "x")?;
@@ -1360,6 +1490,7 @@ fn qgpd_k1_cp(x: Robj, p: Robj, rust: Robj, nrust: Robj) -> Result<List> {
     // instead of the hard-coded 1.0, so dollar-scale data fits without NaN.
     let init = GenPareto.setics(&req.y, &[0.0, 0.0]);
     let r = predict_gpd(GenPareto, &req, &init);
+    let r = apply_fit_diagnostics(r, &GenPareto, &req, diagnostics);
     let shape = r.ml_params.get(1).copied().unwrap_or(0.0);
     let revert2ml = GenPareto.revert2ml(shape);
     Ok(q_cp_list(
@@ -1438,7 +1569,17 @@ fn tgpd_k1_cp(n: Robj, x: Robj) -> Result<List> {
 
 /// Gumbel CP quantiles (reference `qgumbel_cp`).
 #[extendr]
-fn qgumbel_cp(x: Robj, p: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+fn qgumbel_cp(
+    x: Robj,
+    p: Robj,
+    waicscores: Robj,
+    logscores: Robj,
+    rust: Robj,
+    nrust: Robj,
+) -> Result<List> {
+    let waicscores = logical_flag(&waicscores);
+    let logscores = logical_flag(&logscores);
+    let diagnostics = diagnostics_request(waicscores, logscores);
     let rust = logical_flag(&rust);
     let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
     let x = real_vec(&x, "x")?;
@@ -1446,6 +1587,7 @@ fn qgumbel_cp(x: Robj, p: Robj, rust: Robj, nrust: Robj) -> Result<List> {
     let mut req = make_request(x.clone(), x, p, None, None, None);
     with_ru(&mut req, rust, nrust);
     let r = predict(Gumbel, &req, &[0.0, 1.0]);
+    let r = apply_fit_diagnostics(r, &Gumbel, &req, diagnostics);
     Ok(q_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
 }
 
@@ -1505,7 +1647,17 @@ fn tgumbel_cp(n: Robj, x: Robj) -> Result<List> {
 
 /// Log-normal CP quantiles (reference `qlnorm_cp`).
 #[extendr]
-fn qlnorm_cp(x: Robj, p: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+fn qlnorm_cp(
+    x: Robj,
+    p: Robj,
+    waicscores: Robj,
+    logscores: Robj,
+    rust: Robj,
+    nrust: Robj,
+) -> Result<List> {
+    let waicscores = logical_flag(&waicscores);
+    let logscores = logical_flag(&logscores);
+    let diagnostics = diagnostics_request(waicscores, logscores);
     let rust = logical_flag(&rust);
     let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
     let x = real_vec(&x, "x")?;
@@ -1513,6 +1665,7 @@ fn qlnorm_cp(x: Robj, p: Robj, rust: Robj, nrust: Robj) -> Result<List> {
     let mut req = make_request(x.clone(), x, p, None, None, None);
     with_ru(&mut req, rust, nrust);
     let r = predict_analytic(AnalyticModel::Lnorm, &req, &[0.0, 1.0], false);
+    let r = apply_fit_diagnostics(r, &LogNormal, &req, diagnostics);
     Ok(q_cp_list(&r, ANALYTIC_CPMETHOD, vec![]))
 }
 
@@ -1572,7 +1725,17 @@ fn tlnorm_cp(n: Robj, x: Robj) -> Result<List> {
 
 /// Weibull CP quantiles (reference `qweibull_cp`).
 #[extendr]
-fn qweibull_cp(x: Robj, p: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+fn qweibull_cp(
+    x: Robj,
+    p: Robj,
+    waicscores: Robj,
+    logscores: Robj,
+    rust: Robj,
+    nrust: Robj,
+) -> Result<List> {
+    let waicscores = logical_flag(&waicscores);
+    let logscores = logical_flag(&logscores);
+    let diagnostics = diagnostics_request(waicscores, logscores);
     let rust = logical_flag(&rust);
     let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
     let x = real_vec(&x, "x")?;
@@ -1580,6 +1743,7 @@ fn qweibull_cp(x: Robj, p: Robj, rust: Robj, nrust: Robj) -> Result<List> {
     let mut req = make_request(x.clone(), x, p, None, None, None);
     with_ru(&mut req, rust, nrust);
     let r = predict(Weibull, &req, &[1.0, 1.0]);
+    let r = apply_fit_diagnostics(r, &Weibull, &req, diagnostics);
     Ok(q_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
 }
 
@@ -1639,7 +1803,17 @@ fn tweibull_cp(n: Robj, x: Robj) -> Result<List> {
 
 /// Gamma CP quantiles (reference `qgamma_cp`).
 #[extendr]
-fn qgamma_cp(x: Robj, p: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+fn qgamma_cp(
+    x: Robj,
+    p: Robj,
+    waicscores: Robj,
+    logscores: Robj,
+    rust: Robj,
+    nrust: Robj,
+) -> Result<List> {
+    let waicscores = logical_flag(&waicscores);
+    let logscores = logical_flag(&logscores);
+    let diagnostics = diagnostics_request(waicscores, logscores);
     let rust = logical_flag(&rust);
     let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
     let x = real_vec(&x, "x")?;
@@ -1647,6 +1821,7 @@ fn qgamma_cp(x: Robj, p: Robj, rust: Robj, nrust: Robj) -> Result<List> {
     let mut req = make_request(x.clone(), x, p, None, None, None);
     with_ru(&mut req, rust, nrust);
     let r = predict_gamma(&req, &[1.0, 1.0]);
+    let r = apply_gamma_diagnostics(r, &req, diagnostics);
     Ok(q_cp_list(&r, ADHOC_DMGS_CPMETHOD, vec![]))
 }
 
@@ -1706,7 +1881,17 @@ fn tgamma_cp(n: Robj, x: Robj) -> Result<List> {
 
 /// Exponential CP quantiles (reference `qexp_cp`).
 #[extendr]
-fn qexp_cp(x: Robj, p: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+fn qexp_cp(
+    x: Robj,
+    p: Robj,
+    waicscores: Robj,
+    logscores: Robj,
+    rust: Robj,
+    nrust: Robj,
+) -> Result<List> {
+    let waicscores = logical_flag(&waicscores);
+    let logscores = logical_flag(&logscores);
+    let diagnostics = diagnostics_request(waicscores, logscores);
     let rust = logical_flag(&rust);
     let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
     let x = real_vec(&x, "x")?;
@@ -1714,6 +1899,7 @@ fn qexp_cp(x: Robj, p: Robj, rust: Robj, nrust: Robj) -> Result<List> {
     let mut req = make_request(x.clone(), x, p, None, None, None);
     with_ru(&mut req, rust, nrust);
     let r = predict_analytic(AnalyticModel::Expon, &req, &[1.0], false);
+    let r = apply_fit_diagnostics(r, &Exponential, &req, diagnostics);
     Ok(q_cp_list(&r, ANALYTIC_CPMETHOD, vec![]))
 }
 

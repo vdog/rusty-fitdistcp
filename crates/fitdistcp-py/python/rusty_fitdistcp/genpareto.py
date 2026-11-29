@@ -11,7 +11,7 @@ from . import _fitdistcp
 def ppf(x, p=None, kloc=0, ics=None, fdalpha=0.01, customprior=0,
         minxi=-1, maxxi=2.0, means=False, waicscores=False, extramodels=False,
         pdf=False, dmgs=True, ru=False, ru_nsamples=100000,
-        debug=False):
+        logscores=False, debug=False):
     """GPD CP predictive quantiles (reference ``genpareto.ppf``)."""
     if p is None:
         p = np.arange(0.1, 1.0, 0.1)
@@ -22,7 +22,7 @@ def ppf(x, p=None, kloc=0, ics=None, fdalpha=0.01, customprior=0,
         kloc=float(kloc), ics=ics, fdalpha=fdalpha, customprior=customprior,
         minxi=float(minxi), maxxi=float(maxxi), means=means,
         waicscores=waicscores, extramodels=extramodels, pdf=pdf,
-        dmgs=dmgs, ru=ru, ru_nsamples=ru_nsamples,
+        dmgs=dmgs, ru=ru, ru_nsamples=ru_nsamples, logscores=logscores,
     )
 
 

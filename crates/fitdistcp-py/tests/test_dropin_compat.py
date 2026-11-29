@@ -303,3 +303,35 @@ def test_scalar_p_matches_single_element_array():
     scalar = rusty_fitdistcp.genextreme.ppf(x, p=0.5)["ml_quantiles"]
     array = rusty_fitdistcp.genextreme.ppf(x, p=np.array([0.5]))["ml_quantiles"]
     np.testing.assert_allclose(scalar, array)
+
+
+def test_r1_diagnostics_requested_and_default():
+    import numpy as np
+    import rusty_fitdistcp
+
+    x = np.array([0.3, -1.2, 2.4, 0.9, -0.5, 1.7, -2.1, 0.0, 1.1, -0.8])
+    r = rusty_fitdistcp.norm.ppf(x, waicscores=True, logscores=True)
+    assert np.all(np.isfinite(r["waic1"]))
+    assert np.all(np.isfinite(r["waic2"]))
+    assert np.isfinite(r["ml_oos_logscore"])
+    assert np.isfinite(r["cp_oos_logscore"])
+
+    r0 = rusty_fitdistcp.norm.ppf(x)
+    assert r0["waic1"] is None
+    assert r0["waic2"] is None
+    assert r0["ml_oos_logscore"] is None
+    assert r0["cp_oos_logscore"] is None
+
+
+def test_r1_diagnostics_gamma_gev_gpd():
+    import numpy as np
+    import rusty_fitdistcp
+
+    x = np.array([0.42, 1.87, 0.95, 3.21, 0.61, 2.44, 1.13, 0.78, 4.02, 1.55])
+    for fn in (rusty_fitdistcp.gamma.ppf, rusty_fitdistcp.genextreme.ppf, rusty_fitdistcp.genpareto.ppf):
+        r = fn(x, waicscores=True, logscores=True)
+        assert np.all(np.isfinite(r["waic1"]))
+        assert np.all(np.isfinite(r["waic2"]))
+        assert np.isfinite(r["ml_oos_logscore"])
+    gpd = rusty_fitdistcp.genpareto.ppf(x, waicscores=True, logscores=True)
+    assert np.isnan(gpd["cp_oos_logscore"])

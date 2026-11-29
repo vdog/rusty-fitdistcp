@@ -785,3 +785,37 @@ test_that("short and degenerate GEV predictor posteriors return NaN not fabricat
   th12 <- tgev_p12_cp(4, x, t1, t2const)$theta_samples
   expect_true(all(is.nan(th12)))
 })
+
+
+test_that("R1 diagnostics are numeric when requested and placeholders when not", {
+  x <- c(0.3, -1.2, 2.4, 0.9, -0.5, 1.7, -2.1, 0.0, 1.1, -0.8)
+  r <- qnorm_cp(x, c(0.1, 0.5, 0.9), waicscores = TRUE, logscores = TRUE)
+  expect_length(r$waic1, 3)
+  expect_length(r$waic2, 3)
+  expect_true(all(is.finite(r$waic1)))
+  expect_true(all(is.finite(r$waic2)))
+  expect_true(is.finite(r$ml_oos_logscore))
+  expect_true(is.finite(r$cp_oos_logscore))
+
+  r0 <- qnorm_cp(x, c(0.1, 0.5, 0.9))
+  expect_equal(r0$waic1, "waicscores not selected")
+  expect_equal(r0$waic2, "waicscores not selected")
+  expect_equal(r0$ml_oos_logscore, "logscores not selected")
+  expect_equal(r0$cp_oos_logscore, "logscores not selected")
+})
+
+test_that("R1 diagnostics are available for gamma and predictor models", {
+  x <- c(0.42, 1.87, 0.95, 3.21, 0.61, 2.44, 1.13, 0.78, 4.02, 1.55)
+  g <- qgamma_cp(x, c(0.1, 0.5, 0.9), waicscores = TRUE, logscores = TRUE)
+  expect_true(all(is.finite(g$waic1)))
+  expect_true(all(is.finite(g$waic2)))
+  expect_true(is.finite(g$ml_oos_logscore))
+  expect_true(is.finite(g$cp_oos_logscore))
+
+  t <- seq(-0.5, 0.5, length.out = length(x))
+  z <- c(0.3, -1.2, 2.4, 0.9, -0.5, 1.7, -2.1, 0.0, 1.1, -0.8)
+  n1 <- qnorm_p1_cp(z, t, t0 = 0, p = c(0.1, 0.5, 0.9), waicscores = TRUE, logscores = TRUE)
+  expect_true(all(is.finite(n1$waic1)))
+  expect_true(is.finite(n1$ml_oos_logscore))
+  expect_true(is.finite(n1$cp_oos_logscore))
+})

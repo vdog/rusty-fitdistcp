@@ -16,7 +16,7 @@ def ppf(x, t1, t2, t01=None, t02=None, n01=None, n02=None,
         p=np.arange(0.1, 1.0, 0.1), ics=None, fdalpha=0.01, minxi=-1, maxxi=1,
         means=False, waicscores=False, extramodels=False, pdf=False, dmgs=True,
         ru=False, ru_nsamples=100000, predictordata=True, centering=True,
-        debug=False):
+        logscores=False, debug=False):
     """GEV-with-two-predictors CP predictive quantiles (reference ``genextreme_p12.ppf``)."""
     ics = None if ics is None else np.atleast_1d(np.asarray(ics, dtype=float))
     return _fitdistcp.ppf_genextreme_p12_ref(
@@ -29,7 +29,7 @@ def ppf(x, t1, t2, t01=None, t02=None, n01=None, n02=None,
         minxi=float(minxi), maxxi=float(maxxi), means=means,
         waicscores=waicscores, extramodels=extramodels, pdf=pdf, dmgs=dmgs,
         ru=ru, ru_nsamples=ru_nsamples, predictordata=predictordata,
-        centering=centering,
+        centering=centering, logscores=logscores,
     )
 
 
