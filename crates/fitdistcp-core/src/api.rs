@@ -877,16 +877,30 @@ pub fn predict<
         .map(|&pi| model.quantile(pi, &mle.ml_params))
         .collect();
 
-    // CP predictive density and quantiles via the DMGS expansion.
-    let cp_pdf = integ.cp_pdf(&mle.ml_params, &req.y, &req.x);
-    let cp_quantiles = integ.cp_quantiles(&mle.ml_params, &req.y, &req.p);
+    // CP predictive density and quantiles via the DMGS expansion, unless the
+    // model/reference rejects the expansion at this fit (for example fixed-shape
+    // GEVs at or beyond the supported shape regime).
+    let revert_cp_to_ml = model.revert_cp_to_ml(&mle.ml_params);
+    let (cp_pdf, cp_quantiles) = if revert_cp_to_ml {
+        (ml_pdf.clone(), ml_quantiles.clone())
+    } else {
+        (
+            integ.cp_pdf(&mle.ml_params, &req.y, &req.x),
+            integ.cp_quantiles(&mle.ml_params, &req.y, &req.p),
+        )
+    };
 
     // MAIC: the reference `make_maic` returns [ml_value, -nparams, sum]; we store
     // the sum `ml_value - n_params`.
     let maic = mle.loglik - mle.n_params as f64;
 
     // A1: MLE and CP predictive means (reference `*_means`).
-    let (ml_mean, cp_mean) = integ.cp_mean(&mle.ml_params, &req.y);
+    let (ml_mean, dmgs_cp_mean) = integ.cp_mean(&mle.ml_params, &req.y);
+    let cp_mean = if revert_cp_to_ml {
+        ml_mean
+    } else {
+        dmgs_cp_mean
+    };
 
     FitResult {
         ml_pdf,

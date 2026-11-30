@@ -1,6 +1,7 @@
 use fitdistcp_core::mle::fit;
 use fitdistcp_core::models::{
-    Cauchy, FrechetK1, GevK3, GnormK3, HalfNormal, Logistic, LstK3, ParetoK2, Uniform,
+    Cauchy, FrechetK1, GenExtreme, GevK3, GnormK3, HalfNormal, Logistic, LstK3, Normal, ParetoK2,
+    Uniform,
 };
 use fitdistcp_core::{Derivatives, DmgsIntegrator, DmgsModel, PosteriorDensity};
 
@@ -364,4 +365,112 @@ fn uniform_single_observation_is_degenerate_not_bogus() {
     assert!(!rr.convergence.is_converged());
     assert!(rr.cp_quantiles.iter().all(|v| v.is_nan()));
     assert!(rr.aic.is_nan() && rr.maic.is_nan());
+}
+
+#[test]
+fn known_parameter_families_reduce_to_exact_special_cases() {
+    let x = 1.3;
+    for &(mu, sigma, xi) in &[(0.2, 1.1, 0.0), (-0.4, 0.8, 0.25), (0.7, 1.4, -0.2)] {
+        let fixed = GevK3::new(xi);
+        let free = [mu, sigma, xi];
+        let p2 = [mu, sigma];
+        for &v in &[x, mu + sigma, mu - 0.2 * sigma] {
+            assert_close(
+                fixed.pdf(v, &p2),
+                <GenExtreme as DmgsModel>::pdf(&GenExtreme, v, &free),
+                1e-13,
+                "gev_k3 pdf",
+            );
+            assert_close(
+                fixed.cdf(v, &p2),
+                <GenExtreme as DmgsModel>::cdf(&GenExtreme, v, &free),
+                1e-13,
+                "gev_k3 cdf",
+            );
+        }
+        for &prob in &[0.2, 0.5, 0.8] {
+            assert_close(
+                fixed.quantile(prob, &p2),
+                <GenExtreme as DmgsModel>::quantile(&GenExtreme, prob, &free),
+                1e-10,
+                "gev_k3 quantile",
+            );
+        }
+    }
+
+    let p = [0.2, 1.1];
+    assert_close(
+        LstK3::new(1.0).pdf(x, &p),
+        Cauchy.pdf(x, &p),
+        1e-12,
+        "lst df1 pdf",
+    );
+    assert_close(
+        LstK3::new(1.0).cdf(x, &p),
+        Cauchy.cdf(x, &p),
+        1e-12,
+        "lst df1 cdf",
+    );
+    assert_close(
+        LstK3::new(1.0).quantile(0.73, &p),
+        Cauchy.quantile(0.73, &p),
+        1e-10,
+        "lst df1 quantile",
+    );
+
+    let sigma = 0.8;
+    let normal_params = [mu_sigma_pair().0, sigma];
+    let gnorm_params = [normal_params[0], sigma * 2.0_f64.sqrt()];
+    assert_close(
+        GnormK3::new(2.0).pdf(x, &gnorm_params),
+        <Normal as DmgsModel>::pdf(&Normal, x, &normal_params),
+        1e-12,
+        "gnorm beta2 pdf",
+    );
+    assert_close(
+        GnormK3::new(2.0).cdf(x, &gnorm_params),
+        <Normal as DmgsModel>::cdf(&Normal, x, &normal_params),
+        1e-11,
+        "gnorm beta2 cdf",
+    );
+
+    assert!(LstK3::new(0.0).cdf(x, &p).is_nan());
+    assert!(LstK3::new(0.0).quantile(0.5, &p).is_nan());
+}
+
+fn mu_sigma_pair() -> (f64, f64) {
+    (0.2, 0.8)
+}
+
+#[test]
+fn unsupported_known_parameter_expansions_fall_back_to_ml() {
+    let y: Vec<f64> = (0..20).map(|i| 8.0 + (i as f64 % 7.0) * 0.4).collect();
+    let x = vec![9.0, 10.0, 11.0];
+    let p = vec![0.1, 0.5, 0.9];
+
+    fn request(y: &[f64], x: &[f64], p: &[f64]) -> fitdistcp_core::api::PredictionRequest {
+        fitdistcp_core::api::PredictionRequest {
+            y: y.to_vec(),
+            x: x.to_vec(),
+            p: p.to_vec(),
+            t: None,
+            t0: None,
+            n0: None,
+            means: None,
+            ru: None,
+        }
+    }
+
+    let gev = GevK3::new(-1.0);
+    let req = request(&y, &x, &p);
+    let r = fitdistcp_core::api::predict(gev, &req, &GevK3::new(-1.0).setics(&req.y, &[]));
+    assert_eq!(r.cp_quantiles, r.ml_quantiles);
+    assert_eq!(r.cp_pdf, r.ml_pdf);
+    assert_eq!(r.cp_mean, r.ml_mean);
+
+    let gnorm = GnormK3::new(1.0);
+    let r = fitdistcp_core::api::predict(gnorm, &req, &GnormK3::new(1.0).setics(&req.y, &[]));
+    assert_eq!(r.cp_quantiles, r.ml_quantiles);
+    assert_eq!(r.cp_pdf, r.ml_pdf);
+    assert_eq!(r.cp_mean, r.ml_mean);
 }

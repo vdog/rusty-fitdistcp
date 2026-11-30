@@ -2442,6 +2442,10 @@ impl DmgsModel for ParetoK2 {
 }
 
 impl DmgsModel for GnormK3 {
+    fn revert_cp_to_ml(&self, _params: &[f64]) -> bool {
+        !self.dmgs_supported()
+    }
+
     fn pdf(&self, x: f64, params: &[f64]) -> f64 {
         extended::gnorm_logpdf(x, params[0], params[1], self.kbeta).exp()
     }
@@ -2510,6 +2514,10 @@ impl DmgsModel for LstK3 {
 }
 
 impl DmgsModel for GevK3 {
+    fn revert_cp_to_ml(&self, _params: &[f64]) -> bool {
+        self.revert2ml()
+    }
+
     fn pdf(&self, x: f64, params: &[f64]) -> f64 {
         extended::gev_logpdf(x, params[0], params[1], self.kshape).exp()
     }

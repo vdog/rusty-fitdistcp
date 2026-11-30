@@ -205,11 +205,17 @@ pub(crate) fn lst_logpdf(y: f64, mu: f64, sigma: f64, df: f64) -> f64 {
         - ((df + 1.0) / 2.0) * (1.0 + z * z / df).ln()
 }
 pub(crate) fn lst_cdf(y: f64, mu: f64, sigma: f64, df: f64) -> f64 {
+    if sigma <= 0.0 || df <= 0.0 || !df.is_finite() {
+        return f64::NAN;
+    }
     statrs::distribution::StudentsT::new(0.0, 1.0, df)
         .unwrap()
         .cdf((y - mu) / sigma)
 }
 pub(crate) fn lst_quantile(p: f64, mu: f64, sigma: f64, df: f64) -> f64 {
+    if sigma <= 0.0 || df <= 0.0 || !df.is_finite() {
+        return f64::NAN;
+    }
     mu + sigma
         * statrs::distribution::StudentsT::new(0.0, 1.0, df)
             .unwrap()
