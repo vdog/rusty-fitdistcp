@@ -30,9 +30,9 @@ surface.
 - **`degenerate_fit`** is a new logical field in the `q/d/p/r_cp` return lists.
   It is `TRUE` when a GEV fit is degenerate (a spurious `scale -> 0` maximum on
   a very short record); in that case `cp_quantiles` / `cp_pdf` are `NaN` rather
-  than huge finite numbers. The predictor GEVs (`gev_p1`, `gev_p12`, `gev_p1n`,
-  `gev_p123`) also set it when their CP output is `NaN`, for example with a
-  constant predictor. It is `FALSE` for all other models/paths.
+  than huge finite numbers. Every other model sets it when its CP quantiles or
+  density are `NaN`, for example a predictor GEV (`gev_p1`, `gev_p12`,
+  `gev_p1n`, `gev_p123`) with a constant predictor. It is `FALSE` otherwise.
 - **`cp_monotone_clamped`** is `TRUE` when the Rust-only monotonicity guard
   raised a CP quantile to keep the curve non-decreasing (see
   [`tests/golden/TOLERANCE.md`](../../tests/golden/TOLERANCE.md) §7). The guard

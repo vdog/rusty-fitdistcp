@@ -1010,3 +1010,15 @@ def test_issue18_constant_predictor_nan_is_flagged():
     r = genextreme_p1.ppf(_I18_X, t1, t0=0.5, p=p)
     assert np.all(np.isfinite(r["cp_quantiles"]))
     assert not r["degenerate_fit"]
+
+
+def test_issue18_constant_predictor_nan_is_flagged_on_every_method():
+    model = rusty_fitdistcp.gev_p1n
+    t = np.ones((_I18_X.size, 1))
+
+    r = model.ppf(_I18_X, t, p=np.array([0.5, 0.9]), n0=1)
+    assert np.all(np.isnan(r["cp_quantiles"])) and r["degenerate_fit"]
+    r = model.pdf(_I18_X, t)
+    assert np.all(np.isnan(r["cp_pdf"])) and r["degenerate_fit"]
+    r = model.rvs(5, _I18_X, t)
+    assert np.all(np.isnan(r["cp_deviates"])) and r["degenerate_fit"]

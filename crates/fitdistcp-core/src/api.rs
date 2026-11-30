@@ -177,8 +177,12 @@ pub struct FitResult {
     /// caller's-start optimizer result, which may still be degenerate. In that
     /// case the CP quantiles are set to `NaN` (rather than returning huge finite
     /// numbers such as `1e8`/`2e13`) and this flag is set so callers can detect
-    /// the invalid fit. It is `false` for a valid fit and for models that do not
-    /// have a degenerate region.
+    /// the invalid fit.
+    ///
+    /// Issue 18: every other prediction path sets it when a CP quantile or
+    /// density is `NaN` (for the predictor GEVs a constant or collinear
+    /// predictor, for which the posterior is improper), so a failed predictive
+    /// calculation is never returned unflagged. It is `false` for a valid fit.
     ///
     /// # Policy (item B2)
     ///
@@ -920,6 +924,10 @@ pub fn predict<
         dmgs_cp_mean
     };
 
+    // Issue 18: a NaN CP output is flagged instead of returned silently (for
+    // the predictor GEVs a constant or collinear predictor).
+    let degenerate_fit = cp_output_has_nan(&cp_quantiles, &cp_pdf);
+
     FitResult {
         ml_pdf,
         cp_pdf,
@@ -947,8 +955,7 @@ pub fn predict<
         start: mle.start.clone(),
         // The generic DMGS path does not apply the monotonicity guard.
         cp_monotone_clamped: false,
-        // The generic DMGS path does not detect a degenerate fit.
-        degenerate_fit: false,
+        degenerate_fit,
         // Issue #5: the unsupported-record flag is GEV-only.
         unsupported_record: false,
         ru_quantiles: None,

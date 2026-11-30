@@ -400,9 +400,10 @@ bindings (Python `unsupported_record`, R `unsupported_record`).
 the **whole** CP quantile curve to a single value (seen on 10-point records with
 shape about −0.87 to −0.95, where the reference returns a decreasing curve):
 neither answer is usable. The levels returned with `unsupported_record` have no
-meaning. `predict_gev_p1`, `predict_gev_p12`, `predict_gev_p1n` and
-`predict_gev_p123` set `degenerate_fit` when their CP output contains `NaN`
-(a constant predictor; the reference errors there).
+meaning. `predict_gev_p1`, `predict_gev_p12` and the generic `predict` (which
+`predict_gev_p1n`, `predict_gev_p123` and the bindings' `pdf`/`cdf`/`rvs`
+helpers use) set `degenerate_fit` when their CP quantiles or density contain
+`NaN` (a constant predictor; the reference errors there).
 
 ### 3.14c GPD small-`n` near-−1 revert — item C1
 

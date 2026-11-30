@@ -99,9 +99,10 @@ Notes on specific fields:
 - `degenerate_fit` (Issue 2 re-check, item B) is `true` when the GEV fit is
   degenerate (a spurious `scale -> 0` maximum on a very short record). In that
   case `cp_quantiles` / `cp_pdf` are `NaN` rather than huge finite numbers; the
-  MLE parameters are still reported. The predictor GEVs (`genextreme_p1`,
-  `genextreme_p12`) also set it when their CP output is `NaN`, for example with
-  a constant predictor. It is `false` for all other models/paths.
+  MLE parameters are still reported. Every other model sets it when its CP quantiles or
+  density are `NaN`, for example a predictor GEV (`genextreme_p1`, `gev_p1n`,
+  ...) with a constant predictor; this covers `ppf`, `pdf`, `cdf` and `rvs`.
+  It is `false` otherwise.
 - `cp_monotone_clamped` is `true` when the Rust-only monotonicity guard raised a
   CP quantile to keep the curve non-decreasing (see `tests/golden/TOLERANCE.md`
   §7). The guard follows the ascending order of `p`, so `p` may be given in any
