@@ -2910,7 +2910,7 @@ fn tinvgauss_cp(n: Robj, x: Robj) -> Result<List> {
 
 // --- R2 `norm_dmgs` -----------------------------------------------------------
 
-/// `norm_dmgs` CP quantiles.
+/// Experimental reference-parity/testing `norm_dmgs` CP quantiles.
 #[extendr]
 fn qnorm_dmgs_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj) -> Result<List> {
     let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
@@ -2991,7 +2991,7 @@ fn tnorm_dmgs_cp(n: Robj, x: Robj) -> Result<List> {
 
 // --- R2 `lnorm_dmgs` -----------------------------------------------------------
 
-/// `lnorm_dmgs` CP quantiles.
+/// Experimental reference-parity/testing `lnorm_dmgs` CP quantiles.
 #[extendr]
 fn qlnorm_dmgs_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj) -> Result<List> {
     let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));

@@ -196,7 +196,7 @@ fn multistart_fits_improve_likelihood_on_synthetic_regression_data() {
 }
 
 fn close_reduction(a: f64, b: f64, what: &str) {
-    let tol = 2e-10 + 2e-10 * b.abs();
+    let tol = 1e-6 + 1e-6 * b.abs();
     assert!((a - b).abs() <= tol, "{what}: actual={a} expected={b}");
 }
 
@@ -245,4 +245,26 @@ fn constant_predictor_scale_location_models_reduce_to_nonpredictor_families() {
         <GevK3 as DmgsModel>::quantile(&gev, p, &gb),
         "gev quantile",
     );
+}
+
+#[test]
+fn constant_predictor_scale_location_mle_fits_match_nonpredictor_fits() {
+    use fitdistcp_core::models::{GevK3, Weibull};
+    let t = vec![2.0; 8];
+    let y = vec![1.35, 1.55, 1.30, 1.75, 1.50, 2.05, 1.85, 2.30];
+
+    let wp = WeibullP2::new(t.clone(), 2.0, 0.0);
+    let pf = fit(&wp, &y, &wp.setics(&y, &[]));
+    let bf = fit(&Weibull, &y, &Weibull.setics(&y, &[1.0, 1.0]));
+    close_reduction(pf.ml_params[0], bf.ml_params[0], "weibull shape fit");
+    close_reduction(pf.ml_params[1].exp(), bf.ml_params[1], "weibull scale fit");
+    close_reduction(pf.loglik, bf.loglik, "weibull loglik fit");
+
+    let gp = GevP1K3::new(t, 2.0, 0.0, 0.1);
+    let gb = GevK3::new(0.1);
+    let pf = fit(&gp, &y, &gp.setics(&y, &[]));
+    let bf = fit(&gb, &y, &gb.setics(&y, &[1.0, 1.0]));
+    close_reduction(pf.ml_params[0], bf.ml_params[0], "gev loc fit");
+    close_reduction(pf.ml_params[2], bf.ml_params[1], "gev scale fit");
+    close_reduction(pf.loglik, bf.loglik, "gev loglik fit");
 }

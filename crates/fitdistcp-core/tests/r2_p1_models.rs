@@ -503,3 +503,47 @@ fn pareto_p1k2_predictive_mean_matches_reference_infinite_mean() {
     assert!(mean.is_infinite());
     assert!(d1.iter().chain(d2.iter()).all(|v| *v == 0.0));
 }
+
+fn assert_fit_close(actual: f64, expected: f64, what: &str) {
+    let tol = 1e-6 + 1e-6 * expected.abs();
+    assert!(
+        (actual - expected).abs() <= tol,
+        "{what}: actual={actual} expected={expected}"
+    );
+}
+
+#[test]
+fn constant_predictor_mle_fits_match_nonpredictor_fits() {
+    use fitdistcp_core::mle::fit;
+    use fitdistcp_core::models::{Cauchy, Exponential, Gumbel, LogNormal, Logistic};
+    let t = vec![2.0; 8];
+    let yp = vec![1.35, 1.55, 1.30, 1.75, 1.50, 2.05, 1.85, 2.30];
+    let yg = vec![-0.6, -0.1, 0.1, 0.4, 0.5, 0.9, 1.1, 1.6];
+
+    let pf = fit(&ExpP1::new(t.clone(), 2.0, 1.0), &yp, &[0.0, 0.0]);
+    let bf = fit(&Exponential, &yp, &[1.0]);
+    assert_fit_close((-pf.ml_params[0]).exp(), bf.ml_params[0], "exp rate");
+    assert_fit_close(pf.loglik, bf.loglik, "exp loglik");
+
+    macro_rules! locscale_fit {
+        ($pred:expr, $base:expr, $y:expr, $name:literal) => {{
+            let pm = $pred;
+            let bm = $base;
+            let pf = fit(&pm, $y, &pm.setics($y, &[]));
+            let bf = fit(&bm, $y, &bm.setics($y, &[0.0, 1.0]));
+            assert_fit_close(pf.ml_params[0], bf.ml_params[0], concat!($name, " loc"));
+            assert_fit_close(pf.ml_params[2], bf.ml_params[1], concat!($name, " scale"));
+            assert_fit_close(pf.loglik, bf.loglik, concat!($name, " loglik"));
+        }};
+    }
+    locscale_fit!(LnormP1::new(t.clone(), 2.0, 1.0), LogNormal, &yp, "lnorm");
+    locscale_fit!(LogisP1::new(t.clone(), 2.0, 1.0), Logistic, &yg, "logis");
+    locscale_fit!(CauchyP1::new(t.clone(), 2.0, 1.0), Cauchy, &yg, "cauchy");
+    locscale_fit!(GumbelP1::new(t.clone(), 2.0, 1.0), Gumbel, &yg, "gumbel");
+    locscale_fit!(
+        LstP1K3::new(t, 2.0, 1.0, 5.0),
+        fitdistcp_core::models::LstK3::new(5.0),
+        &yg,
+        "lst"
+    );
+}

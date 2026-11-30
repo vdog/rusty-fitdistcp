@@ -1,4 +1,6 @@
-"""R2 lnorm_dmgs calibrating-prior predictions."""
+"""R2 lnorm_dmgs calibrating-prior predictions.
+
+Experimental reference-parity/testing family; prefer the first-class analytic normal/lognormal APIs."""
 
 import numpy as np
 
