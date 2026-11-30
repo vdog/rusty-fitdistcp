@@ -66,7 +66,8 @@ pub fn bootstrap<M: Derivatives>(
             let by: Vec<f64> = index.into_iter().map(|i| y[i]).collect();
             // A non-finite observation leaves the optimizer at its start,
             // which must not be reported as a fit.
-            if by.iter().any(|v| !v.is_finite()) {
+            // A constant resample has no positive-scale maximum either.
+            if by.iter().any(|v| !v.is_finite()) || is_constant(&by) {
                 return vec![f64::NAN; model.n_params()];
             }
             let params = crate::mle::fit(model, &by, init).ml_params;
@@ -220,6 +221,10 @@ pub fn gev_pwm_params(x: &[f64]) -> [f64; 3] {
     [mu, sigma, xi]
 }
 
+fn is_constant(v: &[f64]) -> bool {
+    v.windows(2).all(|w| w[0] == w[1])
+}
+
 /// Bootstrap of the `norm_p12` parameters with paired resampling.
 ///
 /// Each resample draws `(y, t1, t2)` rows together, refits from the model's
@@ -246,6 +251,10 @@ pub fn norm_p12_bootstrap(
             let bt2: Vec<f64> = index.iter().map(|&i| t2[i]).collect();
             let finite = |v: &[f64]| v.iter().all(|x| x.is_finite());
             if !(finite(&by) && finite(&bt1) && finite(&bt2)) {
+                return vec![f64::NAN; 4];
+            }
+            // A constant predictor leaves its slope unidentified.
+            if is_constant(&by) || is_constant(&bt1) || is_constant(&bt2) {
                 return vec![f64::NAN; 4];
             }
             let model = NormalP12::new(bt1, bt2, 0.0, 0.0, 1.0, 1.0);
@@ -472,6 +481,32 @@ mod tests {
         assert!(pdf[1] > 0.0 && pdf[0] < 1e-12);
         assert!(cdf[0] < 1e-9 && cdf[2] > 1.0 - 1e-9 && cdf[1] > 0.0 && cdf[1] < 1.0);
         assert!(norm_p12_bootstrap(&y, &t1[..5], &t2, 3, 1).is_empty());
+    }
+
+    #[test]
+    fn degenerate_resamples_are_not_counted() {
+        // Two observations: half of the resamples repeat one value.
+        let y = [1.0, 2.0];
+        let rows = bootstrap(&crate::models::Normal, &y, &[0.0, 1.0], 40, 5);
+        let idx = bootstrap_indices(2, 40, 5);
+        assert!(idx.iter().any(|ix| ix[0] == ix[1]));
+        for (row, ix) in rows.iter().zip(&idx) {
+            assert_eq!(ix[0] == ix[1], row.iter().all(|v| v.is_nan()));
+        }
+        // Three rows with two distinct predictor levels each: a resample that
+        // keeps one level cannot estimate the slopes.
+        let (y, t1, t2) = ([1.0, 2.0, 4.0], [0.0, 0.0, 1.0], [0.0, 1.0, 1.0]);
+        let rows = norm_p12_bootstrap(&y, &t1, &t2, 40, 5);
+        let idx = bootstrap_indices(3, 40, 5);
+        let mut seen = false;
+        for (row, ix) in rows.iter().zip(&idx) {
+            let same = |t: &[f64]| ix.iter().all(|&i| t[i] == t[ix[0]]);
+            if same(&t1) || same(&t2) {
+                seen = true;
+                assert!(row.iter().all(|v| v.is_nan()));
+            }
+        }
+        assert!(seen);
     }
 
     #[test]
