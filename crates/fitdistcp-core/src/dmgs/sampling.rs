@@ -12,9 +12,12 @@
 use nalgebra::DMatrix;
 
 use crate::dmgs::{DmgsModel, Integrator};
+use crate::models::extended::{InvGamma, InvGauss, LnormDmgs, NormDmgs};
 use crate::models::{
-    Exponential, Gamma, GammaScale, GenExtreme, GenExtremeP1, GenExtremeP12, GenPareto, Gumbel,
-    LogNormal, Normal, NormalP1, Weibull,
+    Cauchy, CauchyP1, ExpP1, Exponential, FrechetK1, FrechetP2K1, Gamma, GammaScale, GenExtreme,
+    GenExtremeP1, GenExtremeP12, GenExtremeP123, GenExtremeP1N, GenPareto, GevK3, GevP1K3, GnormK3,
+    Gumbel, GumbelP1, HalfNormal, LnormP1, LogNormal, LogisP1, Logistic, LstK3, LstP1K3, Normal,
+    NormalP1, NormalP12, ParetoK2, ParetoP1K2, Uniform, Weibull, WeibullP2,
 };
 
 /// xorshift64* generator, chosen so posterior sampling adds no crate dependency.
@@ -166,6 +169,39 @@ impl PosteriorDensity for GenExtremeP1 {
     }
 }
 
+impl PosteriorDensity for GenExtremeP1N {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        positive_log_prior(params, &[self.scale_index()])
+    }
+
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![self.scale_index()]
+    }
+
+    fn posterior_is_proper(&self, y: &[f64]) -> bool {
+        // Conservative structural guard. All location slopes enter the same
+        // mean equation, so this model needs a full-rank joint predictor design
+        // (unlike models whose predictors enter separate parameter equations).
+        let nt = self.nt();
+        if self.t.iter().any(|tj| tj.len() != y.len())
+            || y.len() < nt + 4
+            || !self
+                .t
+                .iter()
+                .flat_map(|tj| tj.iter())
+                .chain(y.iter())
+                .all(|v| v.is_finite())
+        {
+            return false;
+        }
+        if !self.predictor_design_full_rank() {
+            return false;
+        }
+        let rss = self.location_residual_rss(y);
+        rss.is_finite() && rss > 0.0
+    }
+}
+
 impl PosteriorDensity for GenExtremeP12 {
     fn posterior_log_prior(&self, _params: &[f64]) -> f64 {
         // The reference `gev_p12_logf` uses the likelihood with a flat adjustment:
@@ -202,6 +238,52 @@ impl PosteriorDensity for GenExtremeP12 {
     }
 }
 
+impl PosteriorDensity for GenExtremeP123 {
+    fn posterior_log_prior(&self, _params: &[f64]) -> f64 {
+        // Reference `gev_p123_logf` is the likelihood with a flat adjustment;
+        // scale positivity is guaranteed by its exp(log-scale) parameterization.
+        0.0
+    }
+
+    fn posterior_is_proper(&self, y: &[f64]) -> bool {
+        // Conservative structural guard for the six-parameter regression. Each
+        // predictor is checked separately because t1, t2, and t3 enter the
+        // location, log-scale, and shape equations respectively; their mutual
+        // collinearity is not itself a defect. A zero location residual leaves
+        // the scale unidentified.
+        //
+        // This is a structural identifiability test only. It does not detect a
+        // shape path that reaches the `xi_i <= -1` support boundary; that
+        // regime is handled by `GenExtremeP123::revert2ml` in the prediction
+        // path, not here.
+        if self.t1.is_empty()
+            || self.t2.is_empty()
+            || self.t3.is_empty()
+            || self.t1.len() != y.len()
+            || self.t2.len() != y.len()
+            || self.t3.len() != y.len()
+            || y.len() <= 6
+            || !self
+                .t1
+                .iter()
+                .chain(self.t2.iter())
+                .chain(self.t3.iter())
+                .chain(y.iter())
+                .all(|v| v.is_finite())
+        {
+            return false;
+        }
+        if crate::models::centered_sum_of_squares(&self.t1) <= 0.0
+            || crate::models::centered_sum_of_squares(&self.t2) <= 0.0
+            || crate::models::centered_sum_of_squares(&self.t3) <= 0.0
+        {
+            return false;
+        }
+        let rss = self.location_residual_rss(y);
+        rss.is_finite() && rss > 0.0
+    }
+}
+
 impl PosteriorDensity for NormalP1 {
     fn posterior_log_prior(&self, _params: &[f64]) -> f64 {
         // The reference `norm_p1_logf` uses a flat adjustment.
@@ -230,6 +312,124 @@ impl PosteriorDensity for NormalP1 {
             return false;
         }
         self.mlparams_ols(y)[2] > 0.0
+    }
+}
+
+impl PosteriorDensity for FrechetP2K1 {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        // Reference `frechet_p2k1_logf`: `-log(lambda)` for the positive shape.
+        positive_log_prior(params, &[2])
+    }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![2]
+    }
+
+    fn posterior_is_proper(&self, y: &[f64]) -> bool {
+        // Three fitted coefficients require n > 3 for a nonzero-information
+        // regression posterior. The slope is unidentified when the predictor is
+        // missing or constant; observations must be inside the known-location
+        // support for the target to be a density.
+        if self.t.is_empty()
+            || self.t.len() != y.len()
+            || y.len() <= 3
+            || !self.t.iter().chain(y.iter()).all(|v| v.is_finite())
+        {
+            return false;
+        }
+        crate::models::centered_sum_of_squares(&self.t) > 0.0 && y.iter().all(|&v| v >= self.kloc)
+    }
+}
+
+impl PosteriorDensity for WeibullP2 {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        // Reference `weibull_p2_logf` first applies `min(20, shape)` and the
+        // positive clamp, then adds `-log(shape)` using that clamped value.
+        if !(params[0].is_finite() && params[0] > 0.0) {
+            return f64::NEG_INFINITY;
+        }
+        -WeibullP2::clamped_shape(params[0]).ln()
+    }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![0]
+    }
+
+    fn posterior_is_proper(&self, y: &[f64]) -> bool {
+        // Same structural regression requirements as the other three-parameter
+        // predictor families, plus the Weibull positive-support requirement.
+        if self.t.is_empty()
+            || self.t.len() != y.len()
+            || y.len() <= 3
+            || !self.t.iter().chain(y.iter()).all(|v| v.is_finite())
+        {
+            return false;
+        }
+        crate::models::centered_sum_of_squares(&self.t) > 0.0 && y.iter().all(|&v| v >= 0.0)
+    }
+}
+
+impl PosteriorDensity for GevP1K3 {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        // Reference `gev_p1k3_logf`: right-Haar `-log(sigma)` adjustment.
+        positive_log_prior(params, &[2])
+    }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![2]
+    }
+
+    fn posterior_is_proper(&self, y: &[f64]) -> bool {
+        // The reference disables posterior sampling in the `kshape <= -1`
+        // reversion regime. Otherwise mirror the GEV location-regression guard
+        // with three fitted coefficients (`n > 3`), a nonconstant predictor,
+        // and a nonzero residual scale.
+        if self.revert2ml()
+            || self.t.is_empty()
+            || self.t.len() != y.len()
+            || y.len() <= 3
+            || !self.t.iter().chain(y.iter()).all(|v| v.is_finite())
+        {
+            return false;
+        }
+        if crate::models::centered_sum_of_squares(&self.t) <= 0.0 {
+            return false;
+        }
+        !crate::models::exactly_linear_in(&self.t, y)
+    }
+}
+
+impl PosteriorDensity for NormalP12 {
+    fn posterior_log_prior(&self, _params: &[f64]) -> f64 {
+        // The reference `norm_p12_logf` is the likelihood with a flat adjustment;
+        // scale positivity is guaranteed by its exp(log-scale) parameterization.
+        0.0
+    }
+
+    fn posterior_is_proper(&self, y: &[f64]) -> bool {
+        // Conservative structural guard. The four-parameter heteroscedastic
+        // regression needs more observations than parameters, nonzero variation
+        // in each predictor separately (the two enter different parameter
+        // equations, so no joint collinearity test), and a nonzero location-fit
+        // residual sum of squares.
+        if self.t1.is_empty()
+            || self.t2.is_empty()
+            || self.t1.len() != y.len()
+            || self.t2.len() != y.len()
+            || y.len() <= 4
+            || !self
+                .t1
+                .iter()
+                .chain(self.t2.iter())
+                .chain(y.iter())
+                .all(|v| v.is_finite())
+        {
+            return false;
+        }
+        if crate::models::centered_sum_of_squares(&self.t1) <= 0.0
+            || crate::models::centered_sum_of_squares(&self.t2) <= 0.0
+        {
+            return false;
+        }
+        let rss = self.location_residual_rss(y);
+        rss.is_finite() && rss > 0.0
     }
 }
 
@@ -275,6 +475,186 @@ impl PosteriorDensity for Exponential {
     }
     fn positive_parameter_indexes(&self) -> Vec<usize> {
         vec![0]
+    }
+}
+
+// --- R2 group A/B posterior targets -----------------------------------------
+
+macro_rules! posterior_scale2 {
+    ($ty:ty) => {
+        impl PosteriorDensity for $ty {
+            fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+                scale2_prior(params)
+            }
+            fn positive_parameter_indexes(&self) -> Vec<usize> {
+                vec![1]
+            }
+        }
+    };
+}
+
+posterior_scale2!(Cauchy);
+posterior_scale2!(Logistic);
+posterior_scale2!(GnormK3);
+posterior_scale2!(LstK3);
+posterior_scale2!(GevK3);
+
+impl PosteriorDensity for FrechetK1 {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        positive_log_prior(params, &[0, 1])
+    }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![0, 1]
+    }
+}
+
+impl PosteriorDensity for HalfNormal {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        positive_log_prior(params, &[0])
+    }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![0]
+    }
+}
+
+impl PosteriorDensity for ParetoK2 {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        positive_log_prior(params, &[0])
+    }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![0]
+    }
+}
+
+impl PosteriorDensity for Uniform {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        if params.len() != 2 || params[0] >= params[1] {
+            return f64::NEG_INFINITY;
+        }
+        // Reference uniform calibrating prior pi(min,max) ∝ 1/(max-min).
+        -(params[1] - params[0]).ln()
+    }
+
+    fn posterior_is_proper(&self, y: &[f64]) -> bool {
+        if y.len() < 2 || !y.iter().all(|v| v.is_finite()) {
+            return false;
+        }
+        let min = y.iter().copied().fold(f64::INFINITY, f64::min);
+        let max = y.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        min < max
+    }
+}
+
+// --- R2 single-predictor families -------------------------------------------
+
+fn r2_predictor_ok(t: &[f64], y: &[f64], min_n: usize) -> bool {
+    !t.is_empty()
+        && t.len() == y.len()
+        && y.len() >= min_n
+        && t.iter().chain(y.iter()).all(|v| v.is_finite())
+        && crate::models::centered_sum_of_squares(t) > 0.0
+}
+
+fn r2_location_scale_proper(t: &[f64], y: &[f64]) -> bool {
+    r2_predictor_ok(t, y, 4) && !crate::models::exactly_linear_in(t, y)
+}
+
+impl PosteriorDensity for ExpP1 {
+    fn posterior_log_prior(&self, _params: &[f64]) -> f64 {
+        // Reference `exp_p1_logf`: the log-scale coefficients have a flat
+        // right-Haar adjustment.
+        0.0
+    }
+
+    fn posterior_is_proper(&self, y: &[f64]) -> bool {
+        r2_predictor_ok(&self.t, y, 3) && y.iter().all(|v| *v >= 0.0)
+    }
+}
+
+impl PosteriorDensity for ParetoP1K2 {
+    fn posterior_log_prior(&self, _params: &[f64]) -> f64 {
+        // Reference `pareto_p1k2_logf`: flat adjustment in the log-shape
+        // regression coefficients.
+        0.0
+    }
+
+    fn posterior_is_proper(&self, y: &[f64]) -> bool {
+        r2_predictor_ok(&self.t, y, 3) && y.iter().all(|v| *v >= self.kscale)
+    }
+}
+
+macro_rules! impl_r2_scale_posterior {
+    ($ty:ident) => {
+        impl PosteriorDensity for $ty {
+            fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+                positive_log_prior(params, &[2])
+            }
+            fn positive_parameter_indexes(&self) -> Vec<usize> {
+                vec![2]
+            }
+            fn posterior_is_proper(&self, y: &[f64]) -> bool {
+                r2_location_scale_proper(&self.t, y)
+            }
+        }
+    };
+}
+
+impl PosteriorDensity for LnormP1 {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        positive_log_prior(params, &[2])
+    }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![2]
+    }
+    fn posterior_is_proper(&self, y: &[f64]) -> bool {
+        if !r2_predictor_ok(&self.t, y, 4) || !y.iter().all(|v| *v > 0.0) {
+            return false;
+        }
+        let z: Vec<f64> = y.iter().map(|v| v.ln()).collect();
+        !crate::models::exactly_linear_in(&self.t, &z)
+    }
+}
+
+impl_r2_scale_posterior!(LogisP1);
+impl_r2_scale_posterior!(CauchyP1);
+impl_r2_scale_posterior!(GumbelP1);
+impl_r2_scale_posterior!(LstP1K3);
+
+impl PosteriorDensity for NormDmgs {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        scale2_prior(params)
+    }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![1]
+    }
+}
+
+impl PosteriorDensity for LnormDmgs {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        scale2_prior(params)
+    }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![1]
+    }
+}
+
+impl PosteriorDensity for InvGamma {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        positive_log_prior(params, &[0, 1])
+    }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![0, 1]
+    }
+}
+
+impl PosteriorDensity for InvGauss {
+    fn posterior_log_prior(&self, params: &[f64]) -> f64 {
+        // Reference invgauss_logf(prior="type 1") subtracts only log(shape);
+        // prior="type 2" subtracts both log(mean) and log(shape).
+        positive_log_prior(params, &[1])
+    }
+    fn positive_parameter_indexes(&self) -> Vec<usize> {
+        vec![0, 1]
     }
 }
 

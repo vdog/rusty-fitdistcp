@@ -509,6 +509,12 @@ pub trait DmgsModel: Derivatives {
     /// The quantile `F^{-1}(p; params)`.
     fn quantile(&self, p: f64, params: &[f64]) -> f64;
 
+    /// Whether the reference refuses the DMGS expansion at these parameters and
+    /// falls back to the ML predictive output.
+    fn revert_cp_to_ml(&self, _params: &[f64]) -> bool {
+        false
+    }
+
     /// The slope of the log prior `pidopi` (the reference `lambdad_rhp`).
     ///
     /// Defaults to the right-Haar prior `π(σ) ∝ 1/σ`: the vector is zero except

@@ -86,13 +86,16 @@ use extendr_api::prelude::*;
 
 use fitdistcp_core::api::{
     predict, predict_analytic, predict_gamma, predict_gev, predict_gev_p1, predict_gev_p12,
-    predict_gpd, predict_norm_p1, AnalyticModel, DiagnosticsRequest, FitResult, NormP1Result,
-    PredictionRequest, RuConfig,
+    predict_gpd, predict_invgamma, predict_invgauss, predict_lnorm_p1, predict_norm_p1, predict_uniform, predict_gev_p123, predict_gev_p1n, uniform_analytic_cdfs, AnalyticModel,
+    DiagnosticsRequest, FitResult, NormP1Result, PredictionRequest, RuConfig,
 };
 use fitdistcp_core::dmgs::DmgsModel;
 use fitdistcp_core::models::{
-    Exponential, Gamma, GammaScale, GenExtreme, GenExtremeP1, GenExtremeP12, GenPareto, Gumbel,
-    LogNormal, Normal, NormalP1, Weibull,
+    Cauchy, CauchyP1, Derivatives, ExpP1, Exponential, FrechetK1, FrechetP2K1, Gamma, GammaScale,
+    GenExtreme, GenExtremeP1, GenExtremeP12, GenExtremeP123, GenExtremeP1N, GenPareto, GevK3,
+    GevP1K3, GnormK3, Gumbel, GumbelP1, HalfNormal, InvGamma, InvGauss, LnormDmgs, LnormP1,
+    LogNormal, LogisP1, Logistic, LstK3, LstP1K3, NormDmgs, Normal, NormalP1, NormalP12, ParetoK2,
+    ParetoP1K2, Uniform, Weibull, WeibullP2,
 };
 
 // ---------------------------------------------------------------------------
@@ -162,7 +165,7 @@ fn real_vec(obj: &Robj, name: &str) -> Result<Vec<f64>> {
 ///
 /// Accepts both R `double` and `integer` vectors (see [`real_vec`]).
 fn opt_real_vec(obj: &Robj, name: &str) -> Result<Option<Vec<f64>>> {
-    if obj.is_null() {
+    if obj.is_null() || obj.is_na() {
         return Ok(None);
     }
     if let Some(s) = obj.as_real_slice() {
@@ -252,11 +255,47 @@ fn make_request(
 /// as a panic ("User function panicked"), so we cannot propagate the core
 /// `Result` through the binding layer; `throw_r_error` is the supported way to
 /// surface a language-level R error.
+
+/// Parse the reference `gev_p1n` predictor input: either one vector or an
+/// `n x nt` matrix. R matrices are column-major, so column chunks map directly.
+fn predictor_matrix(obj: &Robj, name: &str) -> Result<Vec<Vec<f64>>> {
+    if obj.is_matrix() {
+        let flat = real_vec(obj, name)?;
+        let nrow = obj.nrows();
+        let ncol = obj.ncols();
+        if nrow == 0 || !(1..=3).contains(&ncol) || flat.len() != nrow * ncol {
+            throw_r_error(format!("{name} must be a vector or n x 1/2/3 matrix"));
+        }
+        Ok(flat.chunks(nrow).map(|c| c.to_vec()).collect())
+    } else {
+        Ok(vec![real_vec(obj, name)?])
+    }
+}
+
+fn vec_value(v: &[f64], i: usize) -> Option<f64> {
+    v.get(i).copied().filter(|z| z.is_finite())
+}
+
 fn maket0(t: &[f64], t0: Option<f64>, n0: Option<f64>) -> f64 {
     match fitdistcp_core::utils::maket0(t0, n0, t) {
         Ok(v) => v,
         Err(e) => throw_r_error(e.to_string()),
     }
+}
+
+
+/// Decenter arbitrary intercept/slope pairs in a fitted multi-predictor result.
+fn decenter_fit_pairs(r: &FitResult, pairs: &[(usize, usize, f64)]) -> FitResult {
+    let mut out = r.clone();
+    for &(intercept, slope, mean_t) in pairs {
+        if out.ml_params.len() > intercept.max(slope) {
+            out.ml_params[intercept] -= out.ml_params[slope] * mean_t;
+        }
+        if out.cp_params.len() > intercept.max(slope) {
+            out.cp_params[intercept] -= out.cp_params[slope] * mean_t;
+        }
+    }
+    out
 }
 
 /// Decenter a `_p1` [`FitResult`]'s `ml_params`/`cp_params` intercept.
@@ -750,6 +789,30 @@ fn apply_gamma_diagnostics(
 /// Evaluate a model CDF at each prediction point using the given parameters.
 fn cdf_at<M: fitdistcp_core::dmgs::DmgsModel>(model: &M, params: &[f64], x: &[f64]) -> Vec<f64> {
     x.iter().map(|&xi| model.cdf(xi, params)).collect()
+}
+
+fn lnorm_p1_analytic_cp_cdf(model: &LnormP1, params: &[f64], x: &[f64]) -> Vec<f64> {
+    let n = model.t.len() as f64;
+    if n < 3.0 {
+        return vec![f64::NAN; x.len()];
+    }
+    let mean_t = model.mean_t();
+    let t0c = model.centered_prediction();
+    let sx: f64 = model.t.iter().map(|ti| (ti - mean_t).powi(2)).sum();
+    let sigma = params[2];
+    let muhat0 = params[0] + params[1] * t0c;
+    let sg1 = sigma * ((n - 1.0) / (n - 2.0)).sqrt();
+    let sg2 = sg1 * (1.0 + 1.0 / n + t0c * t0c / sx).sqrt();
+    x.iter()
+        .map(|&v| {
+            if v <= 0.0 {
+                0.0
+            } else {
+                fitdistcp_core::special::student_t_cdf((v.ln() - muhat0) / sg2, n - 2.0)
+                    .clamp(0.0, 1.0)
+            }
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -1956,6 +2019,2534 @@ fn texp_cp(n: Robj, x: Robj) -> Result<List> {
 }
 
 // ---------------------------------------------------------------------------
+// R2 generated wrappers.
+// ---------------------------------------------------------------------------
+
+// --- R2 `cauchy` -----------------------------------------------------------
+
+/// `cauchy` CP quantiles.
+#[extendr]
+fn qcauchy_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let p = real_vec(&p, "p")?;
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = Cauchy;
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    Ok(q_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `cauchy` CP densities.
+#[extendr]
+fn dcauchy_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x, y, vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = Cauchy;
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    Ok(d_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `cauchy` CP CDFs.
+#[extendr]
+fn pcauchy_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x, y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = Cauchy;
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let ml_cdf = cdf_at(&model, &r.ml_params, &y);
+    let cp_cdf = cdf_at(&model, &r.cp_params, &y);
+    Ok(p_cp_list(&r, ml_cdf, cp_cdf, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `cauchy` CP random deviates.
+#[extendr]
+fn rcauchy_cp(n: Robj, x: Robj, rust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let p: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, n);
+    let model = Cauchy;
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    Ok(r_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `cauchy` posterior theta samples.
+#[extendr]
+fn tcauchy_cp(n: Robj, x: Robj) -> Result<List> {
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let mut req = make_request(x, Vec::new(), vec![0.5], None, None, None);
+    with_ru(&mut req, true, n);
+    let model = Cauchy;
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    Ok(t_cp_list(r.theta_samples.unwrap_or_default()))
+}
+
+// --- R2 `logis` -----------------------------------------------------------
+
+/// `logis` CP quantiles.
+#[extendr]
+fn qlogis_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let p = real_vec(&p, "p")?;
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = Logistic;
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    Ok(q_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `logis` CP densities.
+#[extendr]
+fn dlogis_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x, y, vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = Logistic;
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    Ok(d_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `logis` CP CDFs.
+#[extendr]
+fn plogis_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x, y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = Logistic;
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let ml_cdf = cdf_at(&model, &r.ml_params, &y);
+    let cp_cdf = cdf_at(&model, &r.cp_params, &y);
+    Ok(p_cp_list(&r, ml_cdf, cp_cdf, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `logis` CP random deviates.
+#[extendr]
+fn rlogis_cp(n: Robj, x: Robj, rust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let p: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, n);
+    let model = Logistic;
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    Ok(r_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `logis` posterior theta samples.
+#[extendr]
+fn tlogis_cp(n: Robj, x: Robj) -> Result<List> {
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let mut req = make_request(x, Vec::new(), vec![0.5], None, None, None);
+    with_ru(&mut req, true, n);
+    let model = Logistic;
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    Ok(t_cp_list(r.theta_samples.unwrap_or_default()))
+}
+
+// --- R2 `frechet_k1` -----------------------------------------------------------
+
+/// `frechet_k1` CP quantiles.
+#[extendr]
+fn qfrechet_k1_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj, kloc: Robj) -> Result<List> {
+    let kloc = opt_scalar(&kloc, "kloc")?.unwrap_or(0.0);
+    let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let p = real_vec(&p, "p")?;
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = FrechetK1::new(kloc);
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    Ok(q_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `frechet_k1` CP densities.
+#[extendr]
+fn dfrechet_k1_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj, kloc: Robj) -> Result<List> {
+    let kloc = opt_scalar(&kloc, "kloc")?.unwrap_or(0.0);
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x, y, vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = FrechetK1::new(kloc);
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    Ok(d_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `frechet_k1` CP CDFs.
+#[extendr]
+fn pfrechet_k1_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj, kloc: Robj) -> Result<List> {
+    let kloc = opt_scalar(&kloc, "kloc")?.unwrap_or(0.0);
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x, y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = FrechetK1::new(kloc);
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let ml_cdf = cdf_at(&model, &r.ml_params, &y);
+    let cp_cdf = cdf_at(&model, &r.cp_params, &y);
+    Ok(p_cp_list(&r, ml_cdf, cp_cdf, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `frechet_k1` CP random deviates.
+#[extendr]
+fn rfrechet_k1_cp(n: Robj, x: Robj, rust: Robj, kloc: Robj) -> Result<List> {
+    let kloc = opt_scalar(&kloc, "kloc")?.unwrap_or(0.0);
+    let rust = logical_flag(&rust);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let p: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, n);
+    let model = FrechetK1::new(kloc);
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    Ok(r_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `frechet_k1` posterior theta samples.
+#[extendr]
+fn tfrechet_k1_cp(n: Robj, x: Robj, kloc: Robj) -> Result<List> {
+    let kloc = opt_scalar(&kloc, "kloc")?.unwrap_or(0.0);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let mut req = make_request(x, Vec::new(), vec![0.5], None, None, None);
+    with_ru(&mut req, true, n);
+    let model = FrechetK1::new(kloc);
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    Ok(t_cp_list(r.theta_samples.unwrap_or_default()))
+}
+
+// --- R2 `halfnorm` -----------------------------------------------------------
+
+/// `halfnorm` CP quantiles.
+#[extendr]
+fn qhalfnorm_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let p = real_vec(&p, "p")?;
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = HalfNormal;
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    Ok(q_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `halfnorm` CP densities.
+#[extendr]
+fn dhalfnorm_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x, y, vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = HalfNormal;
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    Ok(d_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `halfnorm` CP CDFs.
+#[extendr]
+fn phalfnorm_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x, y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = HalfNormal;
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let ml_cdf = cdf_at(&model, &r.ml_params, &y);
+    let cp_cdf = cdf_at(&model, &r.cp_params, &y);
+    Ok(p_cp_list(&r, ml_cdf, cp_cdf, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `halfnorm` CP random deviates.
+#[extendr]
+fn rhalfnorm_cp(n: Robj, x: Robj, rust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let p: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, n);
+    let model = HalfNormal;
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    Ok(r_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `halfnorm` posterior theta samples.
+#[extendr]
+fn thalfnorm_cp(n: Robj, x: Robj) -> Result<List> {
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let mut req = make_request(x, Vec::new(), vec![0.5], None, None, None);
+    with_ru(&mut req, true, n);
+    let model = HalfNormal;
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    Ok(t_cp_list(r.theta_samples.unwrap_or_default()))
+}
+
+// --- R2 `unif` -----------------------------------------------------------
+
+/// `unif` CP quantiles.
+#[extendr]
+fn qunif_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let p = real_vec(&p, "p")?;
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = Uniform;
+    let r = predict_uniform(&req);
+    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    Ok(q_cp_list(&r, ANALYTIC_CPMETHOD, vec![]))
+}
+
+/// `unif` CP densities.
+#[extendr]
+fn dunif_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x, y, vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let r = predict_uniform(&req);
+    Ok(d_cp_list(&r, ANALYTIC_CPMETHOD, vec![]))
+}
+
+/// `unif` CP CDFs.
+#[extendr]
+fn punif_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x, y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let r = predict_uniform(&req);
+    let (ml_cdf, cp_cdf) = uniform_analytic_cdfs(&req.y, &y);
+    Ok(p_cp_list(&r, ml_cdf, cp_cdf, ANALYTIC_CPMETHOD, vec![]))
+}
+
+/// `unif` CP random deviates.
+#[extendr]
+fn runif_cp(n: Robj, x: Robj, rust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let p: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, n);
+    let r = predict_uniform(&req);
+    Ok(r_cp_list(&r, ANALYTIC_CPMETHOD, vec![]))
+}
+
+/// `unif` posterior theta samples.
+#[extendr]
+fn tunif_cp(n: Robj, x: Robj) -> Result<List> {
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let mut req = make_request(x, Vec::new(), vec![0.5], None, None, None);
+    with_ru(&mut req, true, n);
+    let model = Uniform;
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    Ok(t_cp_list(r.theta_samples.unwrap_or_default()))
+}
+
+// --- R2 `pareto_k2` -----------------------------------------------------------
+
+/// `pareto_k2` CP quantiles.
+#[extendr]
+fn qpareto_k2_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj, kscale: Robj) -> Result<List> {
+    let kscale = opt_scalar(&kscale, "kscale")?.unwrap_or(1.0);
+    let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let p = real_vec(&p, "p")?;
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = ParetoK2::new(kscale);
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    Ok(q_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `pareto_k2` CP densities.
+#[extendr]
+fn dpareto_k2_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj, kscale: Robj) -> Result<List> {
+    let kscale = opt_scalar(&kscale, "kscale")?.unwrap_or(1.0);
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x, y, vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = ParetoK2::new(kscale);
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    Ok(d_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `pareto_k2` CP CDFs.
+#[extendr]
+fn ppareto_k2_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj, kscale: Robj) -> Result<List> {
+    let kscale = opt_scalar(&kscale, "kscale")?.unwrap_or(1.0);
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x, y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = ParetoK2::new(kscale);
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let ml_cdf = cdf_at(&model, &r.ml_params, &y);
+    let cp_cdf = cdf_at(&model, &r.cp_params, &y);
+    Ok(p_cp_list(&r, ml_cdf, cp_cdf, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `pareto_k2` CP random deviates.
+#[extendr]
+fn rpareto_k2_cp(n: Robj, x: Robj, rust: Robj, kscale: Robj) -> Result<List> {
+    let kscale = opt_scalar(&kscale, "kscale")?.unwrap_or(1.0);
+    let rust = logical_flag(&rust);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let p: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, n);
+    let model = ParetoK2::new(kscale);
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    Ok(r_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `pareto_k2` posterior theta samples.
+#[extendr]
+fn tpareto_k2_cp(n: Robj, x: Robj, kscale: Robj) -> Result<List> {
+    let kscale = opt_scalar(&kscale, "kscale")?.unwrap_or(1.0);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let mut req = make_request(x, Vec::new(), vec![0.5], None, None, None);
+    with_ru(&mut req, true, n);
+    let model = ParetoK2::new(kscale);
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    Ok(t_cp_list(r.theta_samples.unwrap_or_default()))
+}
+
+// --- R2 `gnorm_k3` -----------------------------------------------------------
+
+/// `gnorm_k3` CP quantiles.
+#[extendr]
+fn qgnorm_k3_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj, kbeta: Robj) -> Result<List> {
+    let kbeta = opt_scalar(&kbeta, "kbeta")?.unwrap_or(4.0);
+    let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let p = real_vec(&p, "p")?;
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = GnormK3::new(kbeta);
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    Ok(q_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `gnorm_k3` CP densities.
+#[extendr]
+fn dgnorm_k3_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj, kbeta: Robj) -> Result<List> {
+    let kbeta = opt_scalar(&kbeta, "kbeta")?.unwrap_or(4.0);
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x, y, vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = GnormK3::new(kbeta);
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    Ok(d_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `gnorm_k3` CP CDFs.
+#[extendr]
+fn pgnorm_k3_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj, kbeta: Robj) -> Result<List> {
+    let kbeta = opt_scalar(&kbeta, "kbeta")?.unwrap_or(4.0);
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x, y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = GnormK3::new(kbeta);
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let ml_cdf = cdf_at(&model, &r.ml_params, &y);
+    let cp_cdf = cdf_at(&model, &r.cp_params, &y);
+    Ok(p_cp_list(&r, ml_cdf, cp_cdf, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `gnorm_k3` CP random deviates.
+#[extendr]
+fn rgnorm_k3_cp(n: Robj, x: Robj, rust: Robj, kbeta: Robj) -> Result<List> {
+    let kbeta = opt_scalar(&kbeta, "kbeta")?.unwrap_or(4.0);
+    let rust = logical_flag(&rust);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let p: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, n);
+    let model = GnormK3::new(kbeta);
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    Ok(r_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `gnorm_k3` posterior theta samples.
+#[extendr]
+fn tgnorm_k3_cp(n: Robj, x: Robj, kbeta: Robj) -> Result<List> {
+    let kbeta = opt_scalar(&kbeta, "kbeta")?.unwrap_or(4.0);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let mut req = make_request(x, Vec::new(), vec![0.5], None, None, None);
+    with_ru(&mut req, true, n);
+    let model = GnormK3::new(kbeta);
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    Ok(t_cp_list(r.theta_samples.unwrap_or_default()))
+}
+
+// --- R2 `lst_k3` -----------------------------------------------------------
+
+/// `lst_k3` CP quantiles.
+#[extendr]
+fn qlst_k3_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj, kdf: Robj) -> Result<List> {
+    let kdf = opt_scalar(&kdf, "kdf")?.unwrap_or(5.0);
+    let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let p = real_vec(&p, "p")?;
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = LstK3::new(kdf);
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    Ok(q_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `lst_k3` CP densities.
+#[extendr]
+fn dlst_k3_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj, kdf: Robj) -> Result<List> {
+    let kdf = opt_scalar(&kdf, "kdf")?.unwrap_or(5.0);
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x, y, vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = LstK3::new(kdf);
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    Ok(d_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `lst_k3` CP CDFs.
+#[extendr]
+fn plst_k3_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj, kdf: Robj) -> Result<List> {
+    let kdf = opt_scalar(&kdf, "kdf")?.unwrap_or(5.0);
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x, y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = LstK3::new(kdf);
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let ml_cdf = cdf_at(&model, &r.ml_params, &y);
+    let cp_cdf = cdf_at(&model, &r.cp_params, &y);
+    Ok(p_cp_list(&r, ml_cdf, cp_cdf, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `lst_k3` CP random deviates.
+#[extendr]
+fn rlst_k3_cp(n: Robj, x: Robj, rust: Robj, kdf: Robj) -> Result<List> {
+    let kdf = opt_scalar(&kdf, "kdf")?.unwrap_or(5.0);
+    let rust = logical_flag(&rust);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let p: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, n);
+    let model = LstK3::new(kdf);
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    Ok(r_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `lst_k3` posterior theta samples.
+#[extendr]
+fn tlst_k3_cp(n: Robj, x: Robj, kdf: Robj) -> Result<List> {
+    let kdf = opt_scalar(&kdf, "kdf")?.unwrap_or(5.0);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let mut req = make_request(x, Vec::new(), vec![0.5], None, None, None);
+    with_ru(&mut req, true, n);
+    let model = LstK3::new(kdf);
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    Ok(t_cp_list(r.theta_samples.unwrap_or_default()))
+}
+
+// --- R2 `gev_k3` -----------------------------------------------------------
+
+/// `gev_k3` CP quantiles.
+#[extendr]
+fn qgev_k3_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj, kshape: Robj) -> Result<List> {
+    let kshape = opt_scalar(&kshape, "kshape")?.unwrap_or(0.0);
+    let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let p = real_vec(&p, "p")?;
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = GevK3::new(kshape);
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    Ok(q_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![("revert2ml", model.revert2ml().into())]))
+}
+
+/// `gev_k3` CP densities.
+#[extendr]
+fn dgev_k3_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj, kshape: Robj) -> Result<List> {
+    let kshape = opt_scalar(&kshape, "kshape")?.unwrap_or(0.0);
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x, y, vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = GevK3::new(kshape);
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    Ok(d_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![("revert2ml", model.revert2ml().into())]))
+}
+
+/// `gev_k3` CP CDFs.
+#[extendr]
+fn pgev_k3_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj, kshape: Robj) -> Result<List> {
+    let kshape = opt_scalar(&kshape, "kshape")?.unwrap_or(0.0);
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x, y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = GevK3::new(kshape);
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let ml_cdf = cdf_at(&model, &r.ml_params, &y);
+    let cp_cdf = cdf_at(&model, &r.cp_params, &y);
+    Ok(p_cp_list(&r, ml_cdf, cp_cdf, CRHPFLAT_DMGS_CPMETHOD, vec![("revert2ml", model.revert2ml().into())]))
+}
+
+/// `gev_k3` CP random deviates.
+#[extendr]
+fn rgev_k3_cp(n: Robj, x: Robj, rust: Robj, kshape: Robj) -> Result<List> {
+    let kshape = opt_scalar(&kshape, "kshape")?.unwrap_or(0.0);
+    let rust = logical_flag(&rust);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let p: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, n);
+    let model = GevK3::new(kshape);
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    Ok(r_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![("revert2ml", model.revert2ml().into())]))
+}
+
+/// `gev_k3` posterior theta samples.
+#[extendr]
+fn tgev_k3_cp(n: Robj, x: Robj, kshape: Robj) -> Result<List> {
+    let kshape = opt_scalar(&kshape, "kshape")?.unwrap_or(0.0);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let mut req = make_request(x, Vec::new(), vec![0.5], None, None, None);
+    with_ru(&mut req, true, n);
+    let model = GevK3::new(kshape);
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    Ok(t_cp_list(r.theta_samples.unwrap_or_default()))
+}
+
+// --- R2 `invgamma` -----------------------------------------------------------
+
+/// `invgamma` CP quantiles.
+#[extendr]
+fn qinvgamma_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let p = real_vec(&p, "p")?;
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = InvGamma;
+    let init = model.setics(&req.y, &[]);
+    let r = predict_invgamma(model, &req, &init);
+    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    Ok(q_cp_list(&r, ADHOC_DMGS_CPMETHOD, vec![]))
+}
+
+/// `invgamma` CP densities.
+#[extendr]
+fn dinvgamma_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x, y, vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = InvGamma;
+    let init = model.setics(&req.y, &[]);
+    let r = predict_invgamma(model, &req, &init);
+    Ok(d_cp_list(&r, ADHOC_DMGS_CPMETHOD, vec![]))
+}
+
+/// `invgamma` CP CDFs.
+#[extendr]
+fn pinvgamma_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x, y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = InvGamma;
+    let init = model.setics(&req.y, &[]);
+    let r = predict_invgamma(model, &req, &init);
+    let ml_cdf = cdf_at(&model, &r.ml_params, &y);
+    let cp_cdf = cdf_at(&model, &r.cp_params, &y);
+    Ok(p_cp_list(&r, ml_cdf, cp_cdf, ADHOC_DMGS_CPMETHOD, vec![]))
+}
+
+/// `invgamma` CP random deviates.
+#[extendr]
+fn rinvgamma_cp(n: Robj, x: Robj, rust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let p: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, n);
+    let model = InvGamma;
+    let init = model.setics(&req.y, &[]);
+    let r = predict_invgamma(model, &req, &init);
+    Ok(r_cp_list(&r, ADHOC_DMGS_CPMETHOD, vec![]))
+}
+
+/// `invgamma` posterior theta samples.
+#[extendr]
+fn tinvgamma_cp(n: Robj, x: Robj) -> Result<List> {
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let mut req = make_request(x, Vec::new(), vec![0.5], None, None, None);
+    with_ru(&mut req, true, n);
+    let model = InvGamma;
+    let init = model.setics(&req.y, &[]);
+    let r = predict_invgamma(model, &req, &init);
+    Ok(t_cp_list(r.theta_samples.unwrap_or_default()))
+}
+
+// --- R2 `invgauss` -----------------------------------------------------------
+
+/// `invgauss` CP quantiles.
+#[extendr]
+fn qinvgauss_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let p = real_vec(&p, "p")?;
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = InvGauss;
+    let init = model.setics(&req.y, &[]);
+    let r = predict_invgauss(model, &req, &init);
+    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    Ok(q_cp_list(&r, ADHOC_DMGS_CPMETHOD, vec![]))
+}
+
+/// `invgauss` CP densities.
+#[extendr]
+fn dinvgauss_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x, y, vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = InvGauss;
+    let init = model.setics(&req.y, &[]);
+    let r = predict_invgauss(model, &req, &init);
+    Ok(d_cp_list(&r, ADHOC_DMGS_CPMETHOD, vec![]))
+}
+
+/// `invgauss` CP CDFs.
+#[extendr]
+fn pinvgauss_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x, y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = InvGauss;
+    let init = model.setics(&req.y, &[]);
+    let r = predict_invgauss(model, &req, &init);
+    let ml_cdf = cdf_at(&model, &r.ml_params, &y);
+    let cp_cdf = cdf_at(&model, &r.cp_params, &y);
+    Ok(p_cp_list(&r, ml_cdf, cp_cdf, ADHOC_DMGS_CPMETHOD, vec![]))
+}
+
+/// `invgauss` CP random deviates.
+#[extendr]
+fn rinvgauss_cp(n: Robj, x: Robj, rust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let p: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, n);
+    let model = InvGauss;
+    let init = model.setics(&req.y, &[]);
+    let r = predict_invgauss(model, &req, &init);
+    Ok(r_cp_list(&r, ADHOC_DMGS_CPMETHOD, vec![]))
+}
+
+/// `invgauss` posterior theta samples.
+#[extendr]
+fn tinvgauss_cp(n: Robj, x: Robj) -> Result<List> {
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let mut req = make_request(x, Vec::new(), vec![0.5], None, None, None);
+    with_ru(&mut req, true, n);
+    let model = InvGauss;
+    let init = model.setics(&req.y, &[]);
+    let r = predict_invgauss(model, &req, &init);
+    Ok(t_cp_list(r.theta_samples.unwrap_or_default()))
+}
+
+// --- R2 `norm_dmgs` -----------------------------------------------------------
+
+/// Experimental reference-parity/testing `norm_dmgs` CP quantiles.
+#[extendr]
+fn qnorm_dmgs_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let p = real_vec(&p, "p")?;
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = NormDmgs;
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    Ok(q_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `norm_dmgs` CP densities.
+#[extendr]
+fn dnorm_dmgs_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x, y, vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = NormDmgs;
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    Ok(d_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `norm_dmgs` CP CDFs.
+#[extendr]
+fn pnorm_dmgs_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x, y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = NormDmgs;
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let ml_cdf = cdf_at(&model, &r.ml_params, &y);
+    let cp_cdf = cdf_at(&model, &r.cp_params, &y);
+    Ok(p_cp_list(&r, ml_cdf, cp_cdf, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `norm_dmgs` CP random deviates.
+#[extendr]
+fn rnorm_dmgs_cp(n: Robj, x: Robj, rust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    // Deliberate port-wide deviation: return a deterministic stratified grid,
+    // not the reference's random `runif(n)` deviates.
+    let p: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, n);
+    let model = NormDmgs;
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    Ok(r_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `norm_dmgs` posterior theta samples.
+#[extendr]
+fn tnorm_dmgs_cp(n: Robj, x: Robj) -> Result<List> {
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let mut req = make_request(x, Vec::new(), vec![0.5], None, None, None);
+    with_ru(&mut req, true, n);
+    let model = NormDmgs;
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    Ok(t_cp_list(r.theta_samples.unwrap_or_default()))
+}
+
+// --- R2 `lnorm_dmgs` -----------------------------------------------------------
+
+/// Experimental reference-parity/testing `lnorm_dmgs` CP quantiles.
+#[extendr]
+fn qlnorm_dmgs_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let p = real_vec(&p, "p")?;
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = LnormDmgs;
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    Ok(q_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `lnorm_dmgs` CP densities.
+#[extendr]
+fn dlnorm_dmgs_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x, y, vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = LnormDmgs;
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    Ok(d_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `lnorm_dmgs` CP CDFs.
+#[extendr]
+fn plnorm_dmgs_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x, y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = LnormDmgs;
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let ml_cdf = cdf_at(&model, &r.ml_params, &y);
+    let cp_cdf = cdf_at(&model, &r.cp_params, &y);
+    Ok(p_cp_list(&r, ml_cdf, cp_cdf, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `lnorm_dmgs` CP random deviates.
+#[extendr]
+fn rlnorm_dmgs_cp(n: Robj, x: Robj, rust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    // Deliberate port-wide deviation: return a deterministic stratified grid,
+    // not the reference's random `runif(n)` deviates.
+    let p: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, n);
+    let model = LnormDmgs;
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    Ok(r_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `lnorm_dmgs` posterior theta samples.
+#[extendr]
+fn tlnorm_dmgs_cp(n: Robj, x: Robj) -> Result<List> {
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let mut req = make_request(x, Vec::new(), vec![0.5], None, None, None);
+    with_ru(&mut req, true, n);
+    let model = LnormDmgs;
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    Ok(t_cp_list(r.theta_samples.unwrap_or_default()))
+}
+
+// --- R2 `exp_p1` -----------------------------------------------------------
+
+/// `exp_p1` CP quantiles.
+#[extendr]
+fn qexp_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let p = real_vec(&p, "p")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = ExpP1::new(t, t0, n0v);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model.clone(), &req, &init);
+    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    let r = decenter_fit(&r, mean_t);
+    Ok(q_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+}
+
+/// `exp_p1` CP densities.
+#[extendr]
+fn dexp_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let y = real_vec(&y, "y")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = ExpP1::new(t, t0, n0v);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = decenter_fit(&r, mean_t);
+    Ok(d_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+}
+
+/// `exp_p1` CP CDFs.
+#[extendr]
+fn pexp_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let y = real_vec(&y, "y")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = ExpP1::new(t, t0, n0v);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model.clone(), &req, &init);
+    let ml_cdf = cdf_at(&model, &r.ml_params, &y);
+    let cp_cdf = cdf_at(&model, &r.cp_params, &y);
+    let r = decenter_fit(&r, mean_t);
+    Ok(p_cp_list(&r, ml_cdf, cp_cdf, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+}
+
+/// `exp_p1` CP random deviates.
+#[extendr]
+fn rexp_p1_cp(n: Robj, x: Robj, t: Robj, t0: Robj, n0: Robj, rust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let p: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, n);
+    let model = ExpP1::new(t, t0, n0v);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = decenter_fit(&r, mean_t);
+    Ok(r_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+}
+
+/// `exp_p1` posterior theta samples.
+#[extendr]
+fn texp_p1_cp(n: Robj, x: Robj, t: Robj) -> Result<List> {
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0 = 0.0;
+    let n0v = 1.0;
+    let mut req = make_request(x, Vec::new(), vec![0.5], None, None, None);
+    with_ru(&mut req, true, n);
+    let model = ExpP1::new(t, t0, n0v);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = decenter_fit(&r, mean_t);
+    Ok(t_cp_list(r.theta_samples.unwrap_or_default()))
+}
+
+// --- R2 `pareto_p1k2` -----------------------------------------------------------
+
+/// `pareto_p1k2` CP quantiles.
+#[extendr]
+fn qpareto_p1k2_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj, kscale: Robj) -> Result<List> {
+    let kscale = opt_scalar(&kscale, "kscale")?.unwrap_or(1.0);
+    let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let p = real_vec(&p, "p")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = ParetoP1K2::new(t, t0, n0v, kscale);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model.clone(), &req, &init);
+    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    let r = decenter_fit(&r, mean_t);
+    Ok(q_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+}
+
+/// `pareto_p1k2` CP densities.
+#[extendr]
+fn dpareto_p1k2_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust: Robj, kscale: Robj) -> Result<List> {
+    let kscale = opt_scalar(&kscale, "kscale")?.unwrap_or(1.0);
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let y = real_vec(&y, "y")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = ParetoP1K2::new(t, t0, n0v, kscale);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = decenter_fit(&r, mean_t);
+    Ok(d_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+}
+
+/// `pareto_p1k2` CP CDFs.
+#[extendr]
+fn ppareto_p1k2_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust: Robj, kscale: Robj) -> Result<List> {
+    let kscale = opt_scalar(&kscale, "kscale")?.unwrap_or(1.0);
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let y = real_vec(&y, "y")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = ParetoP1K2::new(t, t0, n0v, kscale);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model.clone(), &req, &init);
+    let ml_cdf = cdf_at(&model, &r.ml_params, &y);
+    let cp_cdf = cdf_at(&model, &r.cp_params, &y);
+    let r = decenter_fit(&r, mean_t);
+    Ok(p_cp_list(&r, ml_cdf, cp_cdf, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+}
+
+/// `pareto_p1k2` CP random deviates.
+#[extendr]
+fn rpareto_p1k2_cp(n: Robj, x: Robj, t: Robj, t0: Robj, n0: Robj, rust: Robj, kscale: Robj) -> Result<List> {
+    let kscale = opt_scalar(&kscale, "kscale")?.unwrap_or(1.0);
+    let rust = logical_flag(&rust);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let p: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, n);
+    let model = ParetoP1K2::new(t, t0, n0v, kscale);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = decenter_fit(&r, mean_t);
+    Ok(r_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+}
+
+/// `pareto_p1k2` posterior theta samples.
+#[extendr]
+fn tpareto_p1k2_cp(n: Robj, x: Robj, t: Robj, kscale: Robj) -> Result<List> {
+    let kscale = opt_scalar(&kscale, "kscale")?.unwrap_or(1.0);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0 = 0.0;
+    let n0v = 1.0;
+    let mut req = make_request(x, Vec::new(), vec![0.5], None, None, None);
+    with_ru(&mut req, true, n);
+    let model = ParetoP1K2::new(t, t0, n0v, kscale);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = decenter_fit(&r, mean_t);
+    Ok(t_cp_list(r.theta_samples.unwrap_or_default()))
+}
+
+// --- R2 `lnorm_p1` -----------------------------------------------------------
+
+/// `lnorm_p1` CP quantiles.
+#[extendr]
+fn qlnorm_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let p = real_vec(&p, "p")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = LnormP1::new(t, t0, n0v);
+    let mean_t = model.mean_t();
+    let r = predict_lnorm_p1(&model, &req);
+    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    let r = decenter_fit(&r, mean_t);
+    Ok(q_cp_list(&r, ANALYTIC_CPMETHOD, vec![]))
+}
+
+/// `lnorm_p1` CP densities.
+#[extendr]
+fn dlnorm_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let y = real_vec(&y, "y")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = LnormP1::new(t, t0, n0v);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let _ = init;
+    let r = predict_lnorm_p1(&model, &req);
+    let r = decenter_fit(&r, mean_t);
+    Ok(d_cp_list(&r, ANALYTIC_CPMETHOD, vec![]))
+}
+
+/// `lnorm_p1` CP CDFs.
+#[extendr]
+fn plnorm_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let y = real_vec(&y, "y")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = LnormP1::new(t, t0, n0v);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let _ = init;
+    let r = predict_lnorm_p1(&model, &req);
+    let ml_cdf = cdf_at(&model, &r.ml_params, &y);
+    let cp_cdf = lnorm_p1_analytic_cp_cdf(&model, &r.ml_params, &y);
+    let r = decenter_fit(&r, mean_t);
+    Ok(p_cp_list(&r, ml_cdf, cp_cdf, ANALYTIC_CPMETHOD, vec![]))
+}
+
+/// `lnorm_p1` CP random deviates.
+#[extendr]
+fn rlnorm_p1_cp(n: Robj, x: Robj, t: Robj, t0: Robj, n0: Robj, rust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let p: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, n);
+    let model = LnormP1::new(t, t0, n0v);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let _ = init;
+    let r = predict_lnorm_p1(&model, &req);
+    let r = decenter_fit(&r, mean_t);
+    Ok(r_cp_list(&r, ANALYTIC_CPMETHOD, vec![]))
+}
+
+/// `lnorm_p1` posterior theta samples.
+#[extendr]
+fn tlnorm_p1_cp(n: Robj, x: Robj, t: Robj) -> Result<List> {
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0 = 0.0;
+    let n0v = 1.0;
+    let mut req = make_request(x, Vec::new(), vec![0.5], None, None, None);
+    with_ru(&mut req, true, n);
+    let model = LnormP1::new(t, t0, n0v);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let _ = init;
+    let r = predict_lnorm_p1(&model, &req);
+    let r = decenter_fit(&r, mean_t);
+    Ok(t_cp_list(r.theta_samples.unwrap_or_default()))
+}
+
+// --- R2 `logis_p1` -----------------------------------------------------------
+
+/// `logis_p1` CP quantiles.
+#[extendr]
+fn qlogis_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let p = real_vec(&p, "p")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = LogisP1::new(t, t0, n0v);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model.clone(), &req, &init);
+    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    let r = decenter_fit(&r, mean_t);
+    Ok(q_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `logis_p1` CP densities.
+#[extendr]
+fn dlogis_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let y = real_vec(&y, "y")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = LogisP1::new(t, t0, n0v);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = decenter_fit(&r, mean_t);
+    Ok(d_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `logis_p1` CP CDFs.
+#[extendr]
+fn plogis_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let y = real_vec(&y, "y")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = LogisP1::new(t, t0, n0v);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model.clone(), &req, &init);
+    let ml_cdf = cdf_at(&model, &r.ml_params, &y);
+    let cp_cdf = cdf_at(&model, &r.cp_params, &y);
+    let r = decenter_fit(&r, mean_t);
+    Ok(p_cp_list(&r, ml_cdf, cp_cdf, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `logis_p1` CP random deviates.
+#[extendr]
+fn rlogis_p1_cp(n: Robj, x: Robj, t: Robj, t0: Robj, n0: Robj, rust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let p: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, n);
+    let model = LogisP1::new(t, t0, n0v);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = decenter_fit(&r, mean_t);
+    Ok(r_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `logis_p1` posterior theta samples.
+#[extendr]
+fn tlogis_p1_cp(n: Robj, x: Robj, t: Robj) -> Result<List> {
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0 = 0.0;
+    let n0v = 1.0;
+    let mut req = make_request(x, Vec::new(), vec![0.5], None, None, None);
+    with_ru(&mut req, true, n);
+    let model = LogisP1::new(t, t0, n0v);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = decenter_fit(&r, mean_t);
+    Ok(t_cp_list(r.theta_samples.unwrap_or_default()))
+}
+
+// --- R2 `cauchy_p1` -----------------------------------------------------------
+
+/// `cauchy_p1` CP quantiles.
+#[extendr]
+fn qcauchy_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let p = real_vec(&p, "p")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = CauchyP1::new(t, t0, n0v);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model.clone(), &req, &init);
+    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    let r = decenter_fit(&r, mean_t);
+    Ok(q_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `cauchy_p1` CP densities.
+#[extendr]
+fn dcauchy_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let y = real_vec(&y, "y")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = CauchyP1::new(t, t0, n0v);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = decenter_fit(&r, mean_t);
+    Ok(d_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `cauchy_p1` CP CDFs.
+#[extendr]
+fn pcauchy_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let y = real_vec(&y, "y")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = CauchyP1::new(t, t0, n0v);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model.clone(), &req, &init);
+    let ml_cdf = cdf_at(&model, &r.ml_params, &y);
+    let cp_cdf = cdf_at(&model, &r.cp_params, &y);
+    let r = decenter_fit(&r, mean_t);
+    Ok(p_cp_list(&r, ml_cdf, cp_cdf, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `cauchy_p1` CP random deviates.
+#[extendr]
+fn rcauchy_p1_cp(n: Robj, x: Robj, t: Robj, t0: Robj, n0: Robj, rust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let p: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, n);
+    let model = CauchyP1::new(t, t0, n0v);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = decenter_fit(&r, mean_t);
+    Ok(r_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `cauchy_p1` posterior theta samples.
+#[extendr]
+fn tcauchy_p1_cp(n: Robj, x: Robj, t: Robj) -> Result<List> {
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0 = 0.0;
+    let n0v = 1.0;
+    let mut req = make_request(x, Vec::new(), vec![0.5], None, None, None);
+    with_ru(&mut req, true, n);
+    let model = CauchyP1::new(t, t0, n0v);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = decenter_fit(&r, mean_t);
+    Ok(t_cp_list(r.theta_samples.unwrap_or_default()))
+}
+
+// --- R2 `gumbel_p1` -----------------------------------------------------------
+
+/// `gumbel_p1` CP quantiles.
+#[extendr]
+fn qgumbel_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let p = real_vec(&p, "p")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = GumbelP1::new(t, t0, n0v);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model.clone(), &req, &init);
+    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    let r = decenter_fit(&r, mean_t);
+    Ok(q_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `gumbel_p1` CP densities.
+#[extendr]
+fn dgumbel_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let y = real_vec(&y, "y")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = GumbelP1::new(t, t0, n0v);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = decenter_fit(&r, mean_t);
+    Ok(d_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `gumbel_p1` CP CDFs.
+#[extendr]
+fn pgumbel_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let y = real_vec(&y, "y")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = GumbelP1::new(t, t0, n0v);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model.clone(), &req, &init);
+    let ml_cdf = cdf_at(&model, &r.ml_params, &y);
+    let cp_cdf = cdf_at(&model, &r.cp_params, &y);
+    let r = decenter_fit(&r, mean_t);
+    Ok(p_cp_list(&r, ml_cdf, cp_cdf, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `gumbel_p1` CP random deviates.
+#[extendr]
+fn rgumbel_p1_cp(n: Robj, x: Robj, t: Robj, t0: Robj, n0: Robj, rust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let p: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, n);
+    let model = GumbelP1::new(t, t0, n0v);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = decenter_fit(&r, mean_t);
+    Ok(r_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `gumbel_p1` posterior theta samples.
+#[extendr]
+fn tgumbel_p1_cp(n: Robj, x: Robj, t: Robj) -> Result<List> {
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0 = 0.0;
+    let n0v = 1.0;
+    let mut req = make_request(x, Vec::new(), vec![0.5], None, None, None);
+    with_ru(&mut req, true, n);
+    let model = GumbelP1::new(t, t0, n0v);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = decenter_fit(&r, mean_t);
+    Ok(t_cp_list(r.theta_samples.unwrap_or_default()))
+}
+
+// --- R2 `frechet_p2k1` -----------------------------------------------------------
+
+/// `frechet_p2k1` CP quantiles.
+#[extendr]
+fn qfrechet_p2k1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj, kloc: Robj) -> Result<List> {
+    let kloc = opt_scalar(&kloc, "kloc")?.unwrap_or(0.0);
+    let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let p = real_vec(&p, "p")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = FrechetP2K1::new(t, t0, n0v, kloc);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model.clone(), &req, &init);
+    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    let r = decenter_fit(&r, mean_t);
+    Ok(q_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+}
+
+/// `frechet_p2k1` CP densities.
+#[extendr]
+fn dfrechet_p2k1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust: Robj, kloc: Robj) -> Result<List> {
+    let kloc = opt_scalar(&kloc, "kloc")?.unwrap_or(0.0);
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let y = real_vec(&y, "y")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = FrechetP2K1::new(t, t0, n0v, kloc);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = decenter_fit(&r, mean_t);
+    Ok(d_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+}
+
+/// `frechet_p2k1` CP CDFs.
+#[extendr]
+fn pfrechet_p2k1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust: Robj, kloc: Robj) -> Result<List> {
+    let kloc = opt_scalar(&kloc, "kloc")?.unwrap_or(0.0);
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let y = real_vec(&y, "y")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = FrechetP2K1::new(t, t0, n0v, kloc);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model.clone(), &req, &init);
+    let ml_cdf = cdf_at(&model, &r.ml_params, &y);
+    let cp_cdf = cdf_at(&model, &r.cp_params, &y);
+    let r = decenter_fit(&r, mean_t);
+    Ok(p_cp_list(&r, ml_cdf, cp_cdf, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+}
+
+/// `frechet_p2k1` CP random deviates.
+#[extendr]
+fn rfrechet_p2k1_cp(n: Robj, x: Robj, t: Robj, t0: Robj, n0: Robj, rust: Robj, kloc: Robj) -> Result<List> {
+    let kloc = opt_scalar(&kloc, "kloc")?.unwrap_or(0.0);
+    let rust = logical_flag(&rust);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let p: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, n);
+    let model = FrechetP2K1::new(t, t0, n0v, kloc);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = decenter_fit(&r, mean_t);
+    Ok(r_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+}
+
+/// `frechet_p2k1` posterior theta samples.
+#[extendr]
+fn tfrechet_p2k1_cp(n: Robj, x: Robj, t: Robj, kloc: Robj) -> Result<List> {
+    let kloc = opt_scalar(&kloc, "kloc")?.unwrap_or(0.0);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0 = 0.0;
+    let n0v = 1.0;
+    let mut req = make_request(x, Vec::new(), vec![0.5], None, None, None);
+    with_ru(&mut req, true, n);
+    let model = FrechetP2K1::new(t, t0, n0v, kloc);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = decenter_fit(&r, mean_t);
+    Ok(t_cp_list(r.theta_samples.unwrap_or_default()))
+}
+
+// --- R2 `weibull_p2` -----------------------------------------------------------
+
+/// `weibull_p2` CP quantiles.
+#[extendr]
+fn qweibull_p2_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let p = real_vec(&p, "p")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = WeibullP2::new(t, t0, n0v);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model.clone(), &req, &init);
+    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    let r = decenter_fit(&r, mean_t);
+    Ok(q_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+}
+
+/// `weibull_p2` CP densities.
+#[extendr]
+fn dweibull_p2_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let y = real_vec(&y, "y")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = WeibullP2::new(t, t0, n0v);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = decenter_fit(&r, mean_t);
+    Ok(d_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+}
+
+/// `weibull_p2` CP CDFs.
+#[extendr]
+fn pweibull_p2_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let y = real_vec(&y, "y")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = WeibullP2::new(t, t0, n0v);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model.clone(), &req, &init);
+    let ml_cdf = cdf_at(&model, &r.ml_params, &y);
+    let cp_cdf = cdf_at(&model, &r.cp_params, &y);
+    let r = decenter_fit(&r, mean_t);
+    Ok(p_cp_list(&r, ml_cdf, cp_cdf, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+}
+
+/// `weibull_p2` CP random deviates.
+#[extendr]
+fn rweibull_p2_cp(n: Robj, x: Robj, t: Robj, t0: Robj, n0: Robj, rust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let p: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, n);
+    let model = WeibullP2::new(t, t0, n0v);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = decenter_fit(&r, mean_t);
+    Ok(r_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+}
+
+/// `weibull_p2` posterior theta samples.
+#[extendr]
+fn tweibull_p2_cp(n: Robj, x: Robj, t: Robj) -> Result<List> {
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0 = 0.0;
+    let n0v = 1.0;
+    let mut req = make_request(x, Vec::new(), vec![0.5], None, None, None);
+    with_ru(&mut req, true, n);
+    let model = WeibullP2::new(t, t0, n0v);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = decenter_fit(&r, mean_t);
+    Ok(t_cp_list(r.theta_samples.unwrap_or_default()))
+}
+
+// --- R2 `gev_p1k3` -----------------------------------------------------------
+
+/// `gev_p1k3` CP quantiles.
+#[extendr]
+fn qgev_p1k3_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj, kshape: Robj) -> Result<List> {
+    let kshape = opt_scalar(&kshape, "kshape")?.unwrap_or(0.0);
+    let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let p = real_vec(&p, "p")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = GevP1K3::new(t, t0, n0v, kshape);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model.clone(), &req, &init);
+    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    let r = decenter_fit(&r, mean_t);
+    Ok(q_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+}
+
+/// `gev_p1k3` CP densities.
+#[extendr]
+fn dgev_p1k3_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust: Robj, kshape: Robj) -> Result<List> {
+    let kshape = opt_scalar(&kshape, "kshape")?.unwrap_or(0.0);
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let y = real_vec(&y, "y")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = GevP1K3::new(t, t0, n0v, kshape);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = decenter_fit(&r, mean_t);
+    Ok(d_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+}
+
+/// `gev_p1k3` CP CDFs.
+#[extendr]
+fn pgev_p1k3_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust: Robj, kshape: Robj) -> Result<List> {
+    let kshape = opt_scalar(&kshape, "kshape")?.unwrap_or(0.0);
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let y = real_vec(&y, "y")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = GevP1K3::new(t, t0, n0v, kshape);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model.clone(), &req, &init);
+    let ml_cdf = cdf_at(&model, &r.ml_params, &y);
+    let cp_cdf = cdf_at(&model, &r.cp_params, &y);
+    let r = decenter_fit(&r, mean_t);
+    Ok(p_cp_list(&r, ml_cdf, cp_cdf, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+}
+
+/// `gev_p1k3` CP random deviates.
+#[extendr]
+fn rgev_p1k3_cp(n: Robj, x: Robj, t: Robj, t0: Robj, n0: Robj, rust: Robj, kshape: Robj) -> Result<List> {
+    let kshape = opt_scalar(&kshape, "kshape")?.unwrap_or(0.0);
+    let rust = logical_flag(&rust);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let p: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, n);
+    let model = GevP1K3::new(t, t0, n0v, kshape);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = decenter_fit(&r, mean_t);
+    Ok(r_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+}
+
+/// `gev_p1k3` posterior theta samples.
+#[extendr]
+fn tgev_p1k3_cp(n: Robj, x: Robj, t: Robj, kshape: Robj) -> Result<List> {
+    let kshape = opt_scalar(&kshape, "kshape")?.unwrap_or(0.0);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0 = 0.0;
+    let n0v = 1.0;
+    let mut req = make_request(x, Vec::new(), vec![0.5], None, None, None);
+    with_ru(&mut req, true, n);
+    let model = GevP1K3::new(t, t0, n0v, kshape);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = decenter_fit(&r, mean_t);
+    Ok(t_cp_list(r.theta_samples.unwrap_or_default()))
+}
+
+// --- R2 `lst_p1k3` -----------------------------------------------------------
+
+/// `lst_p1k3` CP quantiles.
+#[extendr]
+fn qlst_p1k3_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj, kdf: Robj) -> Result<List> {
+    let kdf = opt_scalar(&kdf, "kdf")?.unwrap_or(10.0);
+    let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let p = real_vec(&p, "p")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = LstP1K3::new(t, t0, n0v, kdf);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model.clone(), &req, &init);
+    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    let r = decenter_fit(&r, mean_t);
+    Ok(q_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `lst_p1k3` CP densities.
+#[extendr]
+fn dlst_p1k3_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust: Robj, kdf: Robj) -> Result<List> {
+    let kdf = opt_scalar(&kdf, "kdf")?.unwrap_or(10.0);
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let y = real_vec(&y, "y")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = LstP1K3::new(t, t0, n0v, kdf);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = decenter_fit(&r, mean_t);
+    Ok(d_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `lst_p1k3` CP CDFs.
+#[extendr]
+fn plst_p1k3_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust: Robj, kdf: Robj) -> Result<List> {
+    let kdf = opt_scalar(&kdf, "kdf")?.unwrap_or(10.0);
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let y = real_vec(&y, "y")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = LstP1K3::new(t, t0, n0v, kdf);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model.clone(), &req, &init);
+    let ml_cdf = cdf_at(&model, &r.ml_params, &y);
+    let cp_cdf = cdf_at(&model, &r.cp_params, &y);
+    let r = decenter_fit(&r, mean_t);
+    Ok(p_cp_list(&r, ml_cdf, cp_cdf, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `lst_p1k3` CP random deviates.
+#[extendr]
+fn rlst_p1k3_cp(n: Robj, x: Robj, t: Robj, t0: Robj, n0: Robj, rust: Robj, kdf: Robj) -> Result<List> {
+    let kdf = opt_scalar(&kdf, "kdf")?.unwrap_or(10.0);
+    let rust = logical_flag(&rust);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0i = opt_scalar(&t0, "t0")?;
+    let n0i = opt_scalar(&n0, "n0")?;
+    let t0 = maket0(&t, t0i, n0i);
+    let n0v = n0i.unwrap_or(1.0);
+    let p: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, n);
+    let model = LstP1K3::new(t, t0, n0v, kdf);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = decenter_fit(&r, mean_t);
+    Ok(r_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+
+/// `lst_p1k3` posterior theta samples.
+#[extendr]
+fn tlst_p1k3_cp(n: Robj, x: Robj, t: Robj, kdf: Robj) -> Result<List> {
+    let kdf = opt_scalar(&kdf, "kdf")?.unwrap_or(10.0);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = opt_real_vec(&t, "t")?.unwrap_or_default();
+    let t0 = 0.0;
+    let n0v = 1.0;
+    let mut req = make_request(x, Vec::new(), vec![0.5], None, None, None);
+    with_ru(&mut req, true, n);
+    let model = LstP1K3::new(t, t0, n0v, kdf);
+    let mean_t = model.mean_t();
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model, &req, &init);
+    let r = decenter_fit(&r, mean_t);
+    Ok(t_cp_list(r.theta_samples.unwrap_or_default()))
+}
+
+
+// --- R2 `norm_p12` -----------------------------------------------------------
+#[extendr]
+fn qnorm_p12_cp(x: Robj, t1: Robj, t2: Robj, t01: Robj, t02: Robj, n01: Robj, n02: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t1 = opt_real_vec(&t1, "t1")?.unwrap_or_default();
+    let t2 = opt_real_vec(&t2, "t2")?.unwrap_or_default();
+    let n01v = opt_scalar(&n01, "n01")?;
+    let n02v = opt_scalar(&n02, "n02")?;
+    let t01 = maket0(&t1, opt_scalar(&t01, "t01")?, n01v);
+    let t02 = maket0(&t2, opt_scalar(&t02, "t02")?, n02v);
+    let p = real_vec(&p, "p")?;
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = NormalP12::new(t1, t2, t01, t02, n01v.unwrap_or(1.0), n02v.unwrap_or(1.0));
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model.clone(), &req, &init);
+    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    let r = decenter_fit_pairs(&r, &[(0, 1, model.mean_t1()), (2, 3, model.mean_t2())]);
+    Ok(q_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+#[extendr]
+fn dnorm_p12_cp(x: Robj, t1: Robj, t2: Robj, t01: Robj, t02: Robj, n01: Robj, n02: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t1 = opt_real_vec(&t1, "t1")?.unwrap_or_default();
+    let t2 = opt_real_vec(&t2, "t2")?.unwrap_or_default();
+    let n01v = opt_scalar(&n01, "n01")?;
+    let n02v = opt_scalar(&n02, "n02")?;
+    let t01 = maket0(&t1, opt_scalar(&t01, "t01")?, n01v);
+    let t02 = maket0(&t2, opt_scalar(&t02, "t02")?, n02v);
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = NormalP12::new(t1, t2, t01, t02, n01v.unwrap_or(1.0), n02v.unwrap_or(1.0));
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model.clone(), &req, &init);
+    let r = decenter_fit_pairs(&r, &[(0, 1, model.mean_t1()), (2, 3, model.mean_t2())]);
+    Ok(d_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+#[extendr]
+fn pnorm_p12_cp(x: Robj, t1: Robj, t2: Robj, t01: Robj, t02: Robj, n01: Robj, n02: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t1 = opt_real_vec(&t1, "t1")?.unwrap_or_default();
+    let t2 = opt_real_vec(&t2, "t2")?.unwrap_or_default();
+    let n01v = opt_scalar(&n01, "n01")?;
+    let n02v = opt_scalar(&n02, "n02")?;
+    let t01 = maket0(&t1, opt_scalar(&t01, "t01")?, n01v);
+    let t02 = maket0(&t2, opt_scalar(&t02, "t02")?, n02v);
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = NormalP12::new(t1, t2, t01, t02, n01v.unwrap_or(1.0), n02v.unwrap_or(1.0));
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model.clone(), &req, &init);
+    let ml_cdf = cdf_at(&model, &r.ml_params, &y);
+    let cp_cdf = cdf_at(&model, &r.cp_params, &y);
+    let r = decenter_fit_pairs(&r, &[(0, 1, model.mean_t1()), (2, 3, model.mean_t2())]);
+    Ok(p_cp_list(&r, ml_cdf, cp_cdf, RHP_DMGS_CPMETHOD, vec![]))
+}
+#[extendr]
+fn rnorm_p12_cp(n: Robj, x: Robj, t1: Robj, t2: Robj, t01: Robj, t02: Robj, n01: Robj, n02: Robj, rust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t1 = opt_real_vec(&t1, "t1")?.unwrap_or_default();
+    let t2 = opt_real_vec(&t2, "t2")?.unwrap_or_default();
+    let n01v = opt_scalar(&n01, "n01")?;
+    let n02v = opt_scalar(&n02, "n02")?;
+    let t01 = maket0(&t1, opt_scalar(&t01, "t01")?, n01v);
+    let t02 = maket0(&t2, opt_scalar(&t02, "t02")?, n02v);
+    let p: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, n);
+    let model = NormalP12::new(t1, t2, t01, t02, n01v.unwrap_or(1.0), n02v.unwrap_or(1.0));
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model.clone(), &req, &init);
+    let r = decenter_fit_pairs(&r, &[(0, 1, model.mean_t1()), (2, 3, model.mean_t2())]);
+    Ok(r_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+}
+#[extendr]
+fn tnorm_p12_cp(n: Robj, x: Robj, t1: Robj, t2: Robj) -> Result<List> {
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t1 = opt_real_vec(&t1, "t1")?.unwrap_or_default();
+    let t2 = opt_real_vec(&t2, "t2")?.unwrap_or_default();
+    let t01 = 0.0;
+    let t02 = 0.0;
+    let n01v = Some(1.0);
+    let n02v = Some(1.0);
+    let mut req = make_request(x, Vec::new(), vec![0.5], None, None, None);
+    with_ru(&mut req, true, n);
+    let model = NormalP12::new(t1, t2, t01, t02, n01v.unwrap_or(1.0), n02v.unwrap_or(1.0));
+    let init = model.setics(&req.y, &[]);
+    let r = predict(model.clone(), &req, &init);
+    let r = decenter_fit_pairs(&r, &[(0, 1, model.mean_t1()), (2, 3, model.mean_t2())]);
+    Ok(t_cp_list(r.theta_samples.unwrap_or_default()))
+}
+
+// --- R2 `gev_p123` -----------------------------------------------------------
+#[extendr]
+fn qgev_p123_cp(x: Robj, t1: Robj, t2: Robj, t3: Robj, t01: Robj, t02: Robj, t03: Robj, n01: Robj, n02: Robj, n03: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t1 = opt_real_vec(&t1, "t1")?.unwrap_or_default();
+    let t2 = opt_real_vec(&t2, "t2")?.unwrap_or_default();
+    let t3 = opt_real_vec(&t3, "t3")?.unwrap_or_default();
+    let n01v = opt_scalar(&n01, "n01")?;
+    let n02v = opt_scalar(&n02, "n02")?;
+    let n03v = opt_scalar(&n03, "n03")?;
+    let t01 = maket0(&t1, opt_scalar(&t01, "t01")?, n01v);
+    let t02 = maket0(&t2, opt_scalar(&t02, "t02")?, n02v);
+    let t03 = maket0(&t3, opt_scalar(&t03, "t03")?, n03v);
+    let p = real_vec(&p, "p")?;
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = GenExtremeP123::new(t1, t2, t3, t01, t02, t03, n01v.unwrap_or(1.0), n02v.unwrap_or(1.0), n03v.unwrap_or(1.0));
+    let init = model.setics(&req.y, &[]);
+    let r = predict_gev_p123(&model, &req, &init);
+    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    // The reference `qgev_p123_cp` decenters only location and log-scale in
+    // the returned `ml_params`; its shape intercept remains centered.
+    let r = decenter_fit_pairs(&r, &[(0, 1, model.mean_t1()), (2, 3, model.mean_t2())]);
+    Ok(q_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+}
+#[extendr]
+fn dgev_p123_cp(x: Robj, t1: Robj, t2: Robj, t3: Robj, t01: Robj, t02: Robj, t03: Robj, n01: Robj, n02: Robj, n03: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t1 = opt_real_vec(&t1, "t1")?.unwrap_or_default();
+    let t2 = opt_real_vec(&t2, "t2")?.unwrap_or_default();
+    let t3 = opt_real_vec(&t3, "t3")?.unwrap_or_default();
+    let n01v = opt_scalar(&n01, "n01")?;
+    let n02v = opt_scalar(&n02, "n02")?;
+    let n03v = opt_scalar(&n03, "n03")?;
+    let t01 = maket0(&t1, opt_scalar(&t01, "t01")?, n01v);
+    let t02 = maket0(&t2, opt_scalar(&t02, "t02")?, n02v);
+    let t03 = maket0(&t3, opt_scalar(&t03, "t03")?, n03v);
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = GenExtremeP123::new(t1, t2, t3, t01, t02, t03, n01v.unwrap_or(1.0), n02v.unwrap_or(1.0), n03v.unwrap_or(1.0));
+    let init = model.setics(&req.y, &[]);
+    let r = predict_gev_p123(&model, &req, &init);
+    let r = decenter_fit_pairs(&r, &[(0, 1, model.mean_t1()), (2, 3, model.mean_t2()), (4, 5, model.mean_t3())]);
+    Ok(d_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+}
+#[extendr]
+fn pgev_p123_cp(x: Robj, t1: Robj, t2: Robj, t3: Robj, t01: Robj, t02: Robj, t03: Robj, n01: Robj, n02: Robj, n03: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t1 = opt_real_vec(&t1, "t1")?.unwrap_or_default();
+    let t2 = opt_real_vec(&t2, "t2")?.unwrap_or_default();
+    let t3 = opt_real_vec(&t3, "t3")?.unwrap_or_default();
+    let n01v = opt_scalar(&n01, "n01")?;
+    let n02v = opt_scalar(&n02, "n02")?;
+    let n03v = opt_scalar(&n03, "n03")?;
+    let t01 = maket0(&t1, opt_scalar(&t01, "t01")?, n01v);
+    let t02 = maket0(&t2, opt_scalar(&t02, "t02")?, n02v);
+    let t03 = maket0(&t3, opt_scalar(&t03, "t03")?, n03v);
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = GenExtremeP123::new(t1, t2, t3, t01, t02, t03, n01v.unwrap_or(1.0), n02v.unwrap_or(1.0), n03v.unwrap_or(1.0));
+    let init = model.setics(&req.y, &[]);
+    let r = predict_gev_p123(&model, &req, &init);
+    let ml_cdf = cdf_at(&model, &r.ml_params, &y);
+    let cp_cdf = cdf_at(&model, &r.cp_params, &y);
+    let r = decenter_fit_pairs(&r, &[(0, 1, model.mean_t1()), (2, 3, model.mean_t2()), (4, 5, model.mean_t3())]);
+    Ok(p_cp_list(&r, ml_cdf, cp_cdf, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+}
+#[extendr]
+fn rgev_p123_cp(n: Robj, x: Robj, t1: Robj, t2: Robj, t3: Robj, t01: Robj, t02: Robj, t03: Robj, n01: Robj, n02: Robj, n03: Robj, rust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t1 = opt_real_vec(&t1, "t1")?.unwrap_or_default();
+    let t2 = opt_real_vec(&t2, "t2")?.unwrap_or_default();
+    let t3 = opt_real_vec(&t3, "t3")?.unwrap_or_default();
+    let n01v = opt_scalar(&n01, "n01")?;
+    let n02v = opt_scalar(&n02, "n02")?;
+    let n03v = opt_scalar(&n03, "n03")?;
+    let t01 = maket0(&t1, opt_scalar(&t01, "t01")?, n01v);
+    let t02 = maket0(&t2, opt_scalar(&t02, "t02")?, n02v);
+    let t03 = maket0(&t3, opt_scalar(&t03, "t03")?, n03v);
+    let p: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, n);
+    let model = GenExtremeP123::new(t1, t2, t3, t01, t02, t03, n01v.unwrap_or(1.0), n02v.unwrap_or(1.0), n03v.unwrap_or(1.0));
+    let init = model.setics(&req.y, &[]);
+    let r = predict_gev_p123(&model, &req, &init);
+    let r = decenter_fit_pairs(&r, &[(0, 1, model.mean_t1()), (2, 3, model.mean_t2()), (4, 5, model.mean_t3())]);
+    Ok(r_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+}
+#[extendr]
+fn tgev_p123_cp(n: Robj, x: Robj, t1: Robj, t2: Robj, t3: Robj) -> Result<List> {
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t1 = opt_real_vec(&t1, "t1")?.unwrap_or_default();
+    let t2 = opt_real_vec(&t2, "t2")?.unwrap_or_default();
+    let t3 = opt_real_vec(&t3, "t3")?.unwrap_or_default();
+    let t01 = 0.0;
+    let t02 = 0.0;
+    let t03 = 0.0;
+    let n01v = Some(1.0);
+    let n02v = Some(1.0);
+    let n03v = Some(1.0);
+    let mut req = make_request(x, Vec::new(), vec![0.5], None, None, None);
+    with_ru(&mut req, true, n);
+    let model = GenExtremeP123::new(t1, t2, t3, t01, t02, t03, n01v.unwrap_or(1.0), n02v.unwrap_or(1.0), n03v.unwrap_or(1.0));
+    let init = model.setics(&req.y, &[]);
+    let r = predict_gev_p123(&model, &req, &init);
+    let r = decenter_fit_pairs(&r, &[(0, 1, model.mean_t1()), (2, 3, model.mean_t2()), (4, 5, model.mean_t3())]);
+    Ok(t_cp_list(r.theta_samples.unwrap_or_default()))
+}
+
+
+// --- R2 `gev_p1n` -----------------------------------------------------------
+#[extendr]
+fn qgev_p1n_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = predictor_matrix(&t, "t")?;
+    let t0v = opt_real_vec(&t0, "t0")?.unwrap_or_default();
+    let n0v_in = opt_real_vec(&n0, "n0")?.unwrap_or_default();
+    let mut t0 = Vec::new();
+    let mut n0v = Vec::new();
+    for (j, col) in t.iter().enumerate() {
+        let nv = vec_value(&n0v_in, j);
+        t0.push(maket0(col, vec_value(&t0v, j), nv));
+        n0v.push(nv.unwrap_or(1.0));
+    }
+    let p = real_vec(&p, "p")?;
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = GenExtremeP1N::new(t, t0, n0v);
+    let init = model.setics(&req.y, &[]);
+    let r = predict_gev_p1n(&model, &req, &init);
+    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    let pairs: Vec<_> = (0..model.nt()).map(|j| (0, j + 1, model.mean_t(j))).collect();
+    let r = decenter_fit_pairs(&r, &pairs);
+    Ok(q_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+}
+#[extendr]
+fn dgev_p1n_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = predictor_matrix(&t, "t")?;
+    let t0v = opt_real_vec(&t0, "t0")?.unwrap_or_default();
+    let n0v_in = opt_real_vec(&n0, "n0")?.unwrap_or_default();
+    let mut t0r = Vec::new(); let mut n0v = Vec::new();
+    for (j, col) in t.iter().enumerate() { let nv=vec_value(&n0v_in,j); t0r.push(maket0(col,vec_value(&t0v,j),nv)); n0v.push(nv.unwrap_or(1.0)); }
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = GenExtremeP1N::new(t, t0r, n0v);
+    let init = model.setics(&req.y, &[]);
+    let r = predict_gev_p1n(&model, &req, &init);
+    let pairs: Vec<_> = (0..model.nt()).map(|j| (0, j + 1, model.mean_t(j))).collect();
+    let r = decenter_fit_pairs(&r, &pairs);
+    Ok(d_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+}
+#[extendr]
+fn pgev_p1n_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = predictor_matrix(&t, "t")?;
+    let t0v = opt_real_vec(&t0, "t0")?.unwrap_or_default();
+    let n0v_in = opt_real_vec(&n0, "n0")?.unwrap_or_default();
+    let mut t0r = Vec::new(); let mut n0v = Vec::new();
+    for (j, col) in t.iter().enumerate() { let nv=vec_value(&n0v_in,j); t0r.push(maket0(col,vec_value(&t0v,j),nv)); n0v.push(nv.unwrap_or(1.0)); }
+    let y = real_vec(&y, "y")?;
+    let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
+    with_ru(&mut req, rust, nrust);
+    let model = GenExtremeP1N::new(t, t0r, n0v);
+    let init = model.setics(&req.y, &[]);
+    let r = predict_gev_p1n(&model, &req, &init);
+    let ml_cdf = cdf_at(&model, &r.ml_params, &y);
+    let cp_cdf = cdf_at(&model, &r.cp_params, &y);
+    let pairs: Vec<_> = (0..model.nt()).map(|j| (0, j + 1, model.mean_t(j))).collect();
+    let r = decenter_fit_pairs(&r, &pairs);
+    Ok(p_cp_list(&r, ml_cdf, cp_cdf, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+}
+#[extendr]
+fn rgev_p1n_cp(n: Robj, x: Robj, t: Robj, t0: Robj, n0: Robj, rust: Robj) -> Result<List> {
+    let rust = logical_flag(&rust);
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = predictor_matrix(&t, "t")?;
+    let t0v = opt_real_vec(&t0, "t0")?.unwrap_or_default();
+    let n0v_in = opt_real_vec(&n0, "n0")?.unwrap_or_default();
+    let mut t0r = Vec::new(); let mut n0v = Vec::new();
+    for (j, col) in t.iter().enumerate() { let nv=vec_value(&n0v_in,j); t0r.push(maket0(col,vec_value(&t0v,j),nv)); n0v.push(nv.unwrap_or(1.0)); }
+    let p: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
+    let mut req = make_request(x.clone(), x, p, None, None, None);
+    with_ru(&mut req, rust, n);
+    let model = GenExtremeP1N::new(t, t0r, n0v);
+    let init = model.setics(&req.y, &[]);
+    let r = predict_gev_p1n(&model, &req, &init);
+    let pairs: Vec<_> = (0..model.nt()).map(|j| (0, j + 1, model.mean_t(j))).collect();
+    let r = decenter_fit_pairs(&r, &pairs);
+    Ok(r_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+}
+#[extendr]
+fn tgev_p1n_cp(n: Robj, x: Robj, t: Robj) -> Result<List> {
+    let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
+    let x = real_vec(&x, "x")?;
+    let t = predictor_matrix(&t, "t")?;
+    let nt = t.len();
+    let model = GenExtremeP1N::new(t, vec![0.0; nt], vec![1.0; nt]);
+    let mut req = make_request(x, Vec::new(), vec![0.5], None, None, None);
+    with_ru(&mut req, true, n);
+    let init = model.setics(&req.y, &[]);
+    let r = predict_gev_p1n(&model, &req, &init);
+    let pairs: Vec<_> = (0..model.nt()).map(|j| (0, j + 1, model.mean_t(j))).collect();
+    let r = decenter_fit_pairs(&r, &pairs);
+    Ok(t_cp_list(r.theta_samples.unwrap_or_default()))
+}
+
+// ---------------------------------------------------------------------------
 // Registration.
 // ---------------------------------------------------------------------------
 
@@ -2042,4 +4633,136 @@ extendr_module! {
     fn pexp_cp;
     fn rexp_cp;
     fn texp_cp;
+
+    // R2 generated families
+    fn qgev_p1n_cp;
+    fn dgev_p1n_cp;
+    fn pgev_p1n_cp;
+    fn rgev_p1n_cp;
+    fn tgev_p1n_cp;
+    fn qnorm_p12_cp;
+    fn dnorm_p12_cp;
+    fn pnorm_p12_cp;
+    fn rnorm_p12_cp;
+    fn tnorm_p12_cp;
+    fn qgev_p123_cp;
+    fn dgev_p123_cp;
+    fn pgev_p123_cp;
+    fn rgev_p123_cp;
+    fn tgev_p123_cp;
+    fn qcauchy_cp;
+    fn dcauchy_cp;
+    fn pcauchy_cp;
+    fn rcauchy_cp;
+    fn tcauchy_cp;
+    fn qlogis_cp;
+    fn dlogis_cp;
+    fn plogis_cp;
+    fn rlogis_cp;
+    fn tlogis_cp;
+    fn qfrechet_k1_cp;
+    fn dfrechet_k1_cp;
+    fn pfrechet_k1_cp;
+    fn rfrechet_k1_cp;
+    fn tfrechet_k1_cp;
+    fn qhalfnorm_cp;
+    fn dhalfnorm_cp;
+    fn phalfnorm_cp;
+    fn rhalfnorm_cp;
+    fn thalfnorm_cp;
+    fn qunif_cp;
+    fn dunif_cp;
+    fn punif_cp;
+    fn runif_cp;
+    fn tunif_cp;
+    fn qpareto_k2_cp;
+    fn dpareto_k2_cp;
+    fn ppareto_k2_cp;
+    fn rpareto_k2_cp;
+    fn tpareto_k2_cp;
+    fn qgnorm_k3_cp;
+    fn dgnorm_k3_cp;
+    fn pgnorm_k3_cp;
+    fn rgnorm_k3_cp;
+    fn tgnorm_k3_cp;
+    fn qlst_k3_cp;
+    fn dlst_k3_cp;
+    fn plst_k3_cp;
+    fn rlst_k3_cp;
+    fn tlst_k3_cp;
+    fn qgev_k3_cp;
+    fn dgev_k3_cp;
+    fn pgev_k3_cp;
+    fn rgev_k3_cp;
+    fn tgev_k3_cp;
+    fn qinvgamma_cp;
+    fn dinvgamma_cp;
+    fn pinvgamma_cp;
+    fn rinvgamma_cp;
+    fn tinvgamma_cp;
+    fn qinvgauss_cp;
+    fn dinvgauss_cp;
+    fn pinvgauss_cp;
+    fn rinvgauss_cp;
+    fn tinvgauss_cp;
+    fn qnorm_dmgs_cp;
+    fn dnorm_dmgs_cp;
+    fn pnorm_dmgs_cp;
+    fn rnorm_dmgs_cp;
+    fn tnorm_dmgs_cp;
+    fn qlnorm_dmgs_cp;
+    fn dlnorm_dmgs_cp;
+    fn plnorm_dmgs_cp;
+    fn rlnorm_dmgs_cp;
+    fn tlnorm_dmgs_cp;
+    fn qexp_p1_cp;
+    fn dexp_p1_cp;
+    fn pexp_p1_cp;
+    fn rexp_p1_cp;
+    fn texp_p1_cp;
+    fn qpareto_p1k2_cp;
+    fn dpareto_p1k2_cp;
+    fn ppareto_p1k2_cp;
+    fn rpareto_p1k2_cp;
+    fn tpareto_p1k2_cp;
+    fn qlnorm_p1_cp;
+    fn dlnorm_p1_cp;
+    fn plnorm_p1_cp;
+    fn rlnorm_p1_cp;
+    fn tlnorm_p1_cp;
+    fn qlogis_p1_cp;
+    fn dlogis_p1_cp;
+    fn plogis_p1_cp;
+    fn rlogis_p1_cp;
+    fn tlogis_p1_cp;
+    fn qcauchy_p1_cp;
+    fn dcauchy_p1_cp;
+    fn pcauchy_p1_cp;
+    fn rcauchy_p1_cp;
+    fn tcauchy_p1_cp;
+    fn qgumbel_p1_cp;
+    fn dgumbel_p1_cp;
+    fn pgumbel_p1_cp;
+    fn rgumbel_p1_cp;
+    fn tgumbel_p1_cp;
+    fn qfrechet_p2k1_cp;
+    fn dfrechet_p2k1_cp;
+    fn pfrechet_p2k1_cp;
+    fn rfrechet_p2k1_cp;
+    fn tfrechet_p2k1_cp;
+    fn qweibull_p2_cp;
+    fn dweibull_p2_cp;
+    fn pweibull_p2_cp;
+    fn rweibull_p2_cp;
+    fn tweibull_p2_cp;
+    fn qgev_p1k3_cp;
+    fn dgev_p1k3_cp;
+    fn pgev_p1k3_cp;
+    fn rgev_p1k3_cp;
+    fn tgev_p1k3_cp;
+    fn qlst_p1k3_cp;
+    fn dlst_p1k3_cp;
+    fn plst_p1k3_cp;
+    fn rlst_p1k3_cp;
+    fn tlst_p1k3_cp;
 }

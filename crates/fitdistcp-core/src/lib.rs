@@ -22,8 +22,9 @@ pub mod waic;
 
 // Re-export the key shared API types so bindings can `use fitdistcp_core::...`.
 pub use api::{
-    predict, predict_analytic, predict_gev, predict_gev_p1, predict_norm_p1, AnalyticModel,
-    Convergence, FitResult, MleFit, NormP1Result, PredictionRequest,
+    predict, predict_analytic, predict_gev, predict_gev_p1, predict_invgamma, predict_invgauss,
+    predict_norm_p1, AnalyticModel, Convergence, FitResult, MleFit, NormP1Result,
+    PredictionRequest,
 };
 // Phase 1 (Issue 1): exact analytic CP quantiles for norm/lnorm/expon.
 pub use analytic_cp::{cp_quantiles_expon, cp_quantiles_lnorm, cp_quantiles_norm};
@@ -45,8 +46,8 @@ pub use models::{
 };
 // Phase 1 distribution models (§3).
 pub use models::{
-    Exponential, Gamma, GenExtreme, GenExtremeP1, GenPareto, Gumbel, LogNormal, Normal, NormalP1,
-    Weibull,
+    Exponential, FrechetP2K1, Gamma, GenExtreme, GenExtremeP1, GenPareto, GevP1K3, Gumbel,
+    InvGamma, InvGauss, LnormDmgs, LogNormal, NormDmgs, Normal, NormalP1, Weibull, WeibullP2,
 };
 // W10: negative-shape GEV helper (reference `movexiawayfromzero`).
 pub use models::genextreme::movexiawayfromzero;

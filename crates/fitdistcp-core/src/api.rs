@@ -639,6 +639,194 @@ fn add_ru_output<M: crate::dmgs::sampling::PosteriorDensity + Clone + Sync>(
     result.ru_nsamples = Some(cfg.nsamples);
 }
 
+/// Fit a `gev_p1n` model and apply the reference's `revert2ml` guard.
+///
+/// The reference `qgev_p1n_cp` reverts the CP density/quantiles to ML when the
+/// fitted shape magnitude is at least one.
+pub fn predict_gev_p1n(
+    model: &crate::models::GenExtremeP1N,
+    req: &PredictionRequest,
+    init: &[f64],
+) -> FitResult {
+    let mut r = predict(model.clone(), req, init);
+    if model.revert2ml(r.ml_params[model.shape_index()]) {
+        r.cp_quantiles = r.ml_quantiles.clone();
+        r.cp_pdf = r.ml_pdf.clone();
+        r.cp_mean = r.ml_mean;
+    }
+    r
+}
+
+/// Fit a `gev_p123` model and apply the reference's `revert2ml` guard.
+///
+/// The reference `qgev_p123_cp` evaluates the shape coefficient path at every
+/// observation and reverts the CP density/quantiles to ML whenever any
+/// `xi_i = a3 + b3*t3_i` lies outside `(-1, 1)`. The generic DMGS expansion is
+/// used only inside the supported regime.
+pub fn predict_gev_p123(
+    model: &crate::models::GenExtremeP123,
+    req: &PredictionRequest,
+    init: &[f64],
+) -> FitResult {
+    let mut r = predict(model.clone(), req, init);
+    if model.revert2ml(r.ml_params[4], r.ml_params[5]) {
+        r.cp_quantiles = r.ml_quantiles.clone();
+        r.cp_pdf = r.ml_pdf.clone();
+        r.cp_mean = r.ml_mean;
+    }
+    r
+}
+
+fn uniform_endpoints(y: &[f64]) -> Option<(f64, f64, f64)> {
+    if y.len() < 2 {
+        return None;
+    }
+    let min = y.iter().copied().fold(f64::INFINITY, f64::min);
+    let max = y.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let range = max - min;
+    (range > 0.0 && range.is_finite()).then_some((min, max, range))
+}
+
+/// Exact uniform ML and calibrating-prior predictive CDFs.
+///
+/// This is the reference `punif_formula`: the posterior predictive tail mass
+/// extends beyond both endpoint MLEs because the endpoints themselves are
+/// uncertain.
+pub fn uniform_analytic_cdfs(y: &[f64], x: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    let n = y.len() as f64;
+    let Some((min, max, range)) = uniform_endpoints(y) else {
+        return (vec![f64::NAN; x.len()], vec![f64::NAN; x.len()]);
+    };
+    let nm1 = n - 1.0;
+    let np1 = n + 1.0;
+    let mut ml = Vec::with_capacity(x.len());
+    let mut cp = Vec::with_capacity(x.len());
+    for &v in x {
+        if v <= min {
+            ml.push(0.0);
+            cp.push((range / (max - v)).powf(nm1) / np1);
+        } else if v <= max {
+            ml.push((v - min) / range);
+            cp.push((1.0 + nm1 * (v - min) / range) / np1);
+        } else {
+            ml.push(1.0);
+            cp.push(1.0 - (range / (v - min)).powf(nm1) / np1);
+        }
+    }
+    (ml, cp)
+}
+
+/// Analytic minimum/maximum uniform calibrating-prior prediction.
+///
+/// The uniform endpoint MLE lies on the support boundary, so the generic DMGS
+/// expansion is not applicable. This is a direct transcription of the reference
+/// `qunif_formula`/`dunif_formula`/`punif_formula` posterior predictive forms.
+pub fn predict_uniform(req: &PredictionRequest) -> FitResult {
+    let y = &req.y;
+    let n = y.len() as f64;
+    let endpoints = uniform_endpoints(y);
+    let degenerate_fit = endpoints.is_none();
+    let (min, max, range) = endpoints.unwrap_or((f64::NAN, f64::NAN, f64::NAN));
+    let ml_value = if degenerate_fit {
+        f64::NAN
+    } else {
+        -(y.len() as f64) * range.ln()
+    };
+    let mean = if degenerate_fit {
+        f64::NAN
+    } else {
+        0.5 * (min + max)
+    };
+    let ml_quantiles: Vec<f64> = if degenerate_fit {
+        vec![f64::NAN; req.p.len()]
+    } else {
+        req.p.iter().map(|&p| min + p * range).collect()
+    };
+    let nm1 = n - 1.0;
+    let np1 = n + 1.0;
+    // Algebraically cancel the endpoint range powers before exponentiating:
+    // direct evaluation of range^(n-1) overflows for ordinary large samples
+    // even though every posterior predictive quantity is finite.
+    let cp_quantiles: Vec<f64> = if degenerate_fit {
+        vec![f64::NAN; req.p.len()]
+    } else {
+        req.p
+            .iter()
+            .map(|&p| {
+                if p <= 1.0 / np1 {
+                    max - range / (p * np1).powf(1.0 / nm1)
+                } else if p <= n / np1 {
+                    min + range * ((p * np1 - 1.0) / nm1)
+                } else {
+                    min + range / ((1.0 - p) * np1).powf(1.0 / nm1)
+                }
+            })
+            .collect()
+    };
+    let ml_pdf: Vec<f64> = if degenerate_fit {
+        vec![f64::NAN; req.x.len()]
+    } else {
+        req.x
+            .iter()
+            .map(|&v| if v < min || v > max { 0.0 } else { 1.0 / range })
+            .collect()
+    };
+    let cp_pdf: Vec<f64> = if degenerate_fit {
+        vec![f64::NAN; req.x.len()]
+    } else {
+        req.x
+            .iter()
+            .map(|&v| {
+                let aa = v.max(max);
+                let bb = v.min(min);
+                let amb = aa - bb;
+                if amb <= 0.0 {
+                    0.0
+                } else {
+                    ((n - 1.0) * range.ln() - n * amb.ln() + ((n - 1.0) / (n + 1.0)).ln()).exp()
+                }
+            })
+            .collect()
+    };
+    FitResult {
+        ml_pdf,
+        cp_pdf,
+        ml_quantiles,
+        cp_quantiles,
+        ml_params: vec![min, max],
+        cp_params: vec![min, max],
+        ml_se: vec![f64::NAN, f64::NAN],
+        cp_se: vec![f64::NAN, f64::NAN],
+        aic: -2.0 * ml_value + 4.0,
+        maic: ml_value - 2.0,
+        loglik: ml_value,
+        waic: None,
+        log_scores: None,
+        ml_mean: mean,
+        cp_mean: mean,
+        waic1: None,
+        waic2: None,
+        ml_oos_logscore: None,
+        cp_oos_logscore: None,
+        convergence: if degenerate_fit {
+            Convergence::Failed
+        } else {
+            Convergence::Converged
+        },
+        small_n: y.len() < 10,
+        start: vec![min, max],
+        cp_monotone_clamped: false,
+        degenerate_fit,
+        unsupported_record: false,
+        ru_quantiles: None,
+        ru_pdf: None,
+        ru_cdf: None,
+        ru_deviates: None,
+        theta_samples: None,
+        ru_nsamples: None,
+    }
+}
+
 /// Fit a model by maximum likelihood and build the full CP prediction result.
 ///
 /// This is the shared-core entry point that ties together the MLE fit
@@ -663,7 +851,7 @@ fn add_ru_output<M: crate::dmgs::sampling::PosteriorDensity + Clone + Sync>(
 ///
 /// Panics if `init.len() != model.n_params()` or if `req.y` is empty.
 pub fn predict<
-    M: crate::dmgs::DmgsModel + crate::dmgs::sampling::PosteriorDensity + Copy + Sync,
+    M: crate::dmgs::DmgsModel + crate::dmgs::sampling::PosteriorDensity + Clone + Sync,
 >(
     model: M,
     req: &PredictionRequest,
@@ -673,7 +861,7 @@ pub fn predict<
     use crate::mle::fit;
 
     let mle = fit(&model, &req.y, init);
-    let integ = DmgsIntegrator::new(model);
+    let integ = DmgsIntegrator::new(model.clone());
 
     // MLE predictive density and quantiles.
     let ml_pdf: Vec<f64> = req
@@ -687,16 +875,30 @@ pub fn predict<
         .map(|&pi| model.quantile(pi, &mle.ml_params))
         .collect();
 
-    // CP predictive density and quantiles via the DMGS expansion.
-    let cp_pdf = integ.cp_pdf(&mle.ml_params, &req.y, &req.x);
-    let cp_quantiles = integ.cp_quantiles(&mle.ml_params, &req.y, &req.p);
+    // CP predictive density and quantiles via the DMGS expansion, unless the
+    // model/reference rejects the expansion at this fit (for example fixed-shape
+    // GEVs at or beyond the supported shape regime).
+    let revert_cp_to_ml = model.revert_cp_to_ml(&mle.ml_params);
+    let (cp_pdf, cp_quantiles) = if revert_cp_to_ml {
+        (ml_pdf.clone(), ml_quantiles.clone())
+    } else {
+        (
+            integ.cp_pdf(&mle.ml_params, &req.y, &req.x),
+            integ.cp_quantiles(&mle.ml_params, &req.y, &req.p),
+        )
+    };
 
     // MAIC: the reference `make_maic` returns [ml_value, -nparams, sum]; we store
     // the sum `ml_value - n_params`.
     let maic = mle.loglik - mle.n_params as f64;
 
     // A1: MLE and CP predictive means (reference `*_means`).
-    let (ml_mean, cp_mean) = integ.cp_mean(&mle.ml_params, &req.y);
+    let (ml_mean, dmgs_cp_mean) = integ.cp_mean(&mle.ml_params, &req.y);
+    let cp_mean = if revert_cp_to_ml {
+        ml_mean
+    } else {
+        dmgs_cp_mean
+    };
 
     FitResult {
         ml_pdf,
@@ -737,6 +939,120 @@ pub fn predict<
         ru_nsamples: None,
     }
     .with_ru(&model, req, &mle.ml_params, None, None)
+}
+
+/// Fit an inverse-gamma model with the reference `qinvgamma_cp` mean convention.
+///
+/// The reference reports `cp_mean = Inf` whenever means are selected: posterior
+/// integration over the inverse-gamma shape makes the predictive mean infinite,
+/// even though the MLE mean is finite when `shape > 1`. The generic DMGS mean
+/// correction cannot represent that sentinel, so this thin entry point keeps
+/// the shared fit/prediction path and applies only the reference mean override.
+pub fn predict_invgamma(
+    model: crate::models::InvGamma,
+    req: &PredictionRequest,
+    init: &[f64],
+) -> FitResult {
+    let mut result = predict(model, req, init);
+    result.cp_mean = f64::INFINITY;
+    result
+}
+
+#[derive(Debug, Clone, Copy)]
+struct InvGaussDensityPrior;
+
+impl crate::models::Derivatives for InvGaussDensityPrior {
+    fn loglik(&self, params: &[f64], y: &[f64]) -> f64 {
+        crate::models::Derivatives::loglik(&crate::models::InvGauss, params, y)
+    }
+    fn n_params(&self) -> usize {
+        2
+    }
+    fn setics(&self, y: &[f64], init: &[f64]) -> Vec<f64> {
+        crate::models::Derivatives::setics(&crate::models::InvGauss, y, init)
+    }
+    fn valid_params(&self, params: &[f64]) -> bool {
+        crate::models::Derivatives::valid_params(&crate::models::InvGauss, params)
+    }
+    fn score(&self, params: &[f64], y: &[f64]) -> Vec<f64> {
+        crate::models::Derivatives::score(&crate::models::InvGauss, params, y)
+    }
+    fn hessian(&self, params: &[f64], y: &[f64]) -> Vec<f64> {
+        crate::models::Derivatives::hessian(&crate::models::InvGauss, params, y)
+    }
+    fn third_derivatives(&self, params: &[f64], y: &[f64]) -> Vec<f64> {
+        crate::models::Derivatives::third_derivatives(&crate::models::InvGauss, params, y)
+    }
+    fn mixed_derivatives(&self, params: &[f64], y: &[f64]) -> Vec<f64> {
+        crate::models::Derivatives::mixed_derivatives(&crate::models::InvGauss, params, y)
+    }
+}
+
+impl crate::dmgs::DmgsModel for InvGaussDensityPrior {
+    fn pdf(&self, x: f64, params: &[f64]) -> f64 {
+        <crate::models::InvGauss as crate::dmgs::DmgsModel>::pdf(
+            &crate::models::InvGauss,
+            x,
+            params,
+        )
+    }
+    fn cdf(&self, x: f64, params: &[f64]) -> f64 {
+        <crate::models::InvGauss as crate::dmgs::DmgsModel>::cdf(
+            &crate::models::InvGauss,
+            x,
+            params,
+        )
+    }
+    fn quantile(&self, p: f64, params: &[f64]) -> f64 {
+        <crate::models::InvGauss as crate::dmgs::DmgsModel>::quantile(
+            &crate::models::InvGauss,
+            p,
+            params,
+        )
+    }
+    fn log_prior_slope(&self, params: &[f64]) -> Vec<f64> {
+        // The reference density subroutine (`dinvgausssub`) uses the documented
+        // type-1 prior pi(mu, shape) proportional to 1/shape. Its quantile
+        // wrapper has the opposite type-1/type-2 slope assignment; `predict`
+        // below already evaluates quantiles and means with that wrapper slope.
+        vec![0.0, -1.0 / params[1]]
+    }
+    fn density_first_derivs(&self, params: &[f64], x: f64) -> Vec<f64> {
+        <crate::models::InvGauss as crate::dmgs::DmgsModel>::density_first_derivs(
+            &crate::models::InvGauss,
+            params,
+            x,
+        )
+    }
+    fn density_second_derivs(&self, params: &[f64], x: f64) -> Vec<f64> {
+        <crate::models::InvGauss as crate::dmgs::DmgsModel>::density_second_derivs(
+            &crate::models::InvGauss,
+            params,
+            x,
+        )
+    }
+}
+
+/// Fit an inverse-Gaussian model with the reference's type-1 prior split.
+///
+/// `qinvgauss_cp` uses `(-1/mu, -1/shape)` for quantiles and means, while
+/// `dinvgausssub` uses `(0, -1/shape)` for predictive densities. The generic
+/// single-prior path cannot represent that reference inconsistency, so this
+/// entry point recomputes only the density correction with the documented
+/// scale-only density prior.
+pub fn predict_invgauss(
+    model: crate::models::InvGauss,
+    req: &PredictionRequest,
+    init: &[f64],
+) -> FitResult {
+    use crate::dmgs::DmgsIntegrator;
+    use crate::mle::fit;
+
+    let mut result = predict(model, req, init);
+    let mle = fit(&model, &req.y, init);
+    result.cp_pdf =
+        DmgsIntegrator::new(InvGaussDensityPrior).cp_pdf(&mle.ml_params, &req.y, &req.x);
+    result
 }
 
 /// Fit a **GEV** model and build the CP prediction result, applying the
@@ -1433,6 +1749,102 @@ pub fn predict_norm_p1(model: &crate::models::NormalP1, req: &PredictionRequest)
 fn normal_cdf_at(x: f64, mu: f64, sigma: f64) -> f64 {
     let z = (x - mu) / (sigma * std::f64::consts::SQRT_2);
     0.5 * crate::special::erfc(-z)
+}
+
+/// Fit a `lnorm_p1` model and build the **analytic** CP prediction result.
+///
+/// The reference `qlnorm_p1_cp` reduces the log-normal predictor problem to the
+/// exact normal-linear-model CP on `z = log(x)`, then exponentiates the
+/// predictive quantiles. This is analytically exact for the reference's
+/// parameter vector, so it is used instead of the generic DMGS expansion.
+pub fn predict_lnorm_p1(model: &crate::models::LnormP1, req: &PredictionRequest) -> FitResult {
+    use crate::special::student_t_pdf;
+
+    assert!(
+        req.y.iter().all(|v| *v > 0.0),
+        "predict_lnorm_p1: observations must be positive"
+    );
+    let z: Vec<f64> = req.y.iter().map(|v| v.ln()).collect();
+    let normal_model = crate::models::NormalP1::new(model.t.clone(), model.t0, model.n0);
+    let zreq = PredictionRequest {
+        y: z.clone(),
+        x: Vec::new(),
+        p: req.p.clone(),
+        t: req.t.clone(),
+        t0: req.t0,
+        n0: req.n0,
+        means: req.means.clone(),
+        ru: None,
+    };
+    let zn = predict_norm_p1(&normal_model, &zreq);
+
+    let sigma = zn.ml_params[2];
+    let muhat0 = zn.muhat0;
+    let nx = req.y.len() as f64;
+    let mean_t = model.mean_t();
+    let t0c = model.centered_prediction();
+    let sx: f64 = model.t.iter().map(|ti| (ti - mean_t).powi(2)).sum();
+    let sg1 = sigma * ((nx - 1.0) / (nx - 2.0)).sqrt();
+    let sg2 = sg1 * (1.0 + 1.0 / nx + t0c * t0c / sx).sqrt();
+    let df = nx - 2.0;
+
+    let ml_quantiles = zn.ml_quantiles.iter().map(|v| v.exp()).collect();
+    let cp_quantiles = zn.cp_quantiles.iter().map(|v| v.exp()).collect();
+    let mut ml_pdf = Vec::with_capacity(req.x.len());
+    let mut cp_pdf = Vec::with_capacity(req.x.len());
+    let normal_const = (2.0 * std::f64::consts::PI).sqrt();
+    for &x in &req.x {
+        if x <= 0.0 {
+            ml_pdf.push(0.0);
+            cp_pdf.push(0.0);
+        } else {
+            let lx = x.ln();
+            let zz = (lx - muhat0) / sigma;
+            ml_pdf.push((-0.5 * zz * zz).exp() / (sigma * normal_const * x));
+            cp_pdf.push((student_t_pdf((lx - muhat0) / sg2, df) / (sg2 * x)).max(0.0));
+        }
+    }
+
+    // The log-likelihood of the log-normal observations is the normal
+    // log-likelihood of z=log(y) minus the Jacobian sum(log(y)).
+    let loglik = zn.ml_value - z.iter().sum::<f64>();
+    let nparams = 3.0;
+    let base = FitResult {
+        ml_pdf,
+        cp_pdf,
+        ml_quantiles,
+        cp_quantiles,
+        ml_params: zn.ml_params.clone(),
+        cp_params: zn.ml_params.clone(),
+        ml_se: zn.standard_errors.clone(),
+        cp_se: zn.standard_errors.clone(),
+        aic: 2.0 * nparams - 2.0 * loglik,
+        maic: loglik - nparams,
+        loglik,
+        waic: None,
+        log_scores: None,
+        ml_mean: (muhat0 + 0.5 * sigma * sigma).exp(),
+        // The reference returns the string "no analytic expression"; the Rust
+        // numeric sentinel for that is NaN.
+        cp_mean: f64::NAN,
+        waic1: zn.waic1,
+        waic2: zn.waic2,
+        ml_oos_logscore: zn.ml_oos_logscore,
+        cp_oos_logscore: zn.cp_oos_logscore,
+        convergence: Convergence::Converged,
+        small_n: req.y.len() < MIN_SUPPORTED_N,
+        start: zn.ml_params.clone(),
+        cp_monotone_clamped: false,
+        degenerate_fit: false,
+        unsupported_record: false,
+        ru_quantiles: None,
+        ru_pdf: None,
+        ru_cdf: None,
+        ru_deviates: None,
+        theta_samples: None,
+        ru_nsamples: None,
+    };
+    base.with_ru(model, req, &zn.ml_params, Some(mean_t), None)
 }
 
 /// Fit a **GEV-with-predictor** (`genextreme_p1`) model and build the CP

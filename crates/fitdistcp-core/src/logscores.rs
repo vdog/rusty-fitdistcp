@@ -68,7 +68,11 @@ pub fn logscores<M: DmgsModel + Clone + Sync>(model: M, x: &[f64], init: &[f64])
         let mle = fit(&model, &x1, init);
         let ml_pdf = model.pdf(x[i], &mle.ml_params);
         ml_oos += ml_pdf.max(eps).ln();
-        let cp_pdf = integ.cp_pdf(&mle.ml_params, &x1, &[x[i]])[0];
+        let cp_pdf = if model.revert_cp_to_ml(&mle.ml_params) {
+            ml_pdf
+        } else {
+            integ.cp_pdf(&mle.ml_params, &x1, &[x[i]])[0]
+        };
         cp_oos += cp_pdf.max(eps).ln();
     }
     LogScores {
@@ -148,10 +152,23 @@ macro_rules! generic_diagnostics_logscores {
 }
 
 generic_diagnostics_logscores!(
+    crate::models::Cauchy,
+    crate::models::FrechetK1,
     crate::models::Gamma,
     crate::models::GammaScale,
     crate::models::GenExtreme,
+    crate::models::GevK3,
+    crate::models::GnormK3,
     crate::models::Gumbel,
+    crate::models::HalfNormal,
+    crate::models::InvGamma,
+    crate::models::InvGauss,
+    crate::models::LnormDmgs,
+    crate::models::Logistic,
+    crate::models::LstK3,
+    crate::models::NormDmgs,
+    crate::models::ParetoK2,
+    crate::models::Uniform,
     crate::models::Weibull,
 );
 
@@ -358,6 +375,110 @@ impl DiagnosticsLogScores for crate::models::GenExtremeP12 {
                 crate::models::GenExtremeP12::new(
                     t1, t2, heldout_t1, heldout_t2, self.n01, self.n02,
                 )
+            },
+            x,
+            init,
+        )
+    }
+}
+
+macro_rules! single_predictor_logscores {
+    ($($ty:ident),* $(,)?) => {$(
+        impl DiagnosticsLogScores for crate::models::$ty {
+            fn diagnostic_logscores(&self, x: &[f64], init: &[f64]) -> LogScores {
+                if self.t.is_empty() {
+                    return logscores(self.clone(), x, init);
+                }
+                predictor_logscores(
+                    |i| {
+                        let mut t = self.t.clone();
+                        let heldout_t = t.remove(i);
+                        crate::models::$ty::new(t, heldout_t, self.n0)
+                    },
+                    x,
+                    init,
+                )
+            }
+        }
+    )*};
+}
+
+single_predictor_logscores!(CauchyP1, ExpP1, GumbelP1, LnormP1, LogisP1, WeibullP2);
+
+macro_rules! single_predictor_known_logscores {
+    ($(($ty:ident, $field:ident)),* $(,)?) => {$(
+        impl DiagnosticsLogScores for crate::models::$ty {
+            fn diagnostic_logscores(&self, x: &[f64], init: &[f64]) -> LogScores {
+                if self.t.is_empty() {
+                    return logscores(self.clone(), x, init);
+                }
+                predictor_logscores(
+                    |i| {
+                        let mut t = self.t.clone();
+                        let heldout_t = t.remove(i);
+                        crate::models::$ty::new(t, heldout_t, self.n0, self.$field)
+                    },
+                    x,
+                    init,
+                )
+            }
+        }
+    )*};
+}
+
+single_predictor_known_logscores!(
+    (FrechetP2K1, kloc),
+    (GevP1K3, kshape),
+    (LstP1K3, kdf),
+    (ParetoP1K2, kscale)
+);
+
+impl DiagnosticsLogScores for crate::models::NormalP12 {
+    fn diagnostic_logscores(&self, x: &[f64], init: &[f64]) -> LogScores {
+        predictor_logscores(
+            |i| {
+                let mut t1 = self.t1.clone();
+                let mut t2 = self.t2.clone();
+                let heldout_t1 = t1.remove(i);
+                let heldout_t2 = t2.remove(i);
+                crate::models::NormalP12::new(t1, t2, heldout_t1, heldout_t2, self.n01, self.n02)
+            },
+            x,
+            init,
+        )
+    }
+}
+
+impl DiagnosticsLogScores for crate::models::GenExtremeP123 {
+    fn diagnostic_logscores(&self, x: &[f64], init: &[f64]) -> LogScores {
+        predictor_logscores(
+            |i| {
+                let mut t1 = self.t1.clone();
+                let mut t2 = self.t2.clone();
+                let mut t3 = self.t3.clone();
+                let heldout_t1 = t1.remove(i);
+                let heldout_t2 = t2.remove(i);
+                let heldout_t3 = t3.remove(i);
+                crate::models::GenExtremeP123::new(
+                    t1, t2, t3, heldout_t1, heldout_t2, heldout_t3, self.n01, self.n02, self.n03,
+                )
+            },
+            x,
+            init,
+        )
+    }
+}
+
+impl DiagnosticsLogScores for crate::models::GenExtremeP1N {
+    fn diagnostic_logscores(&self, x: &[f64], init: &[f64]) -> LogScores {
+        predictor_logscores(
+            |i| {
+                let mut t = self.t.clone();
+                let mut t0 = self.t0.clone();
+                for j in 0..t.len() {
+                    t0[j] = t[j].remove(i);
+                }
+                crate::models::GenExtremeP1N::new(t, t0, self.n0.clone())
             },
             x,
             init,
