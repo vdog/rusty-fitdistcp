@@ -210,18 +210,29 @@ fn mle_smoke_fits_are_finite_and_valid() {
     let y = [
         9.13, 11.42, 8.77, 10.55, 12.31, 9.88, 7.94, 10.02, 11.77, 9.41, 10.93, 8.21,
     ];
-    let check2 = |name: &str, fit: fitdistcp_core::MleFit| {
+    let check2 = |name: &str, model: &dyn Derivatives, fit: fitdistcp_core::MleFit| {
         assert!(fit.loglik.is_finite(), "{name} loglik finite");
         assert_eq!(fit.ml_params.len(), 2, "{name} fitted dimension");
         assert!(fit.ml_params[1] > 0.0, "{name} positive scale");
+        let max_score = model
+            .score(&fit.ml_params, &y)
+            .iter()
+            .fold(0.0_f64, |m, v| m.max(v.abs()));
+        assert!(max_score < 1e-4, "{name} max score {max_score}");
     };
-    check2("cauchy", fit(&Cauchy, &y, &Cauchy.setics(&y, &[10.0, 2.0])));
+    check2(
+        "cauchy",
+        &Cauchy,
+        fit(&Cauchy, &y, &Cauchy.setics(&y, &[10.0, 2.0])),
+    );
     check2(
         "logis",
+        &Logistic,
         fit(&Logistic, &y, &Logistic.setics(&y, &[10.0, 2.0])),
     );
     check2(
         "gnorm_k3",
+        &GnormK3::new(3.0),
         fit(
             &GnormK3::new(3.0),
             &y,
@@ -230,6 +241,7 @@ fn mle_smoke_fits_are_finite_and_valid() {
     );
     check2(
         "lst_k3",
+        &LstK3::new(5.0),
         fit(
             &LstK3::new(5.0),
             &y,
@@ -238,6 +250,7 @@ fn mle_smoke_fits_are_finite_and_valid() {
     );
     check2(
         "gev_k3",
+        &GevK3::new(0.1),
         fit(
             &GevK3::new(0.1),
             &y,
@@ -257,29 +270,36 @@ fn mle_smoke_fits_are_finite_and_valid() {
 
 #[test]
 fn dmgs_expansion_runs_for_location_scale_representatives() {
-    let y = [
+    let base = [
         9.13, 11.42, 8.77, 10.55, 12.31, 9.88, 7.94, 10.02, 11.77, 9.41, 10.93, 8.21,
     ];
+    let y = base.repeat(5);
     let x = [9.0, 10.0, 11.0];
-    for (name, vals) in [
-        (
-            "cauchy",
-            DmgsIntegrator::new(Cauchy).cp_pdf(&[10.0, 1.5], &y, &x),
-        ),
-        (
-            "logis",
-            DmgsIntegrator::new(Logistic).cp_pdf(&[10.0, 1.5], &y, &x),
-        ),
-        (
-            "lst_k3",
-            DmgsIntegrator::new(LstK3::new(5.0)).cp_pdf(&[10.0, 1.5], &y, &x),
-        ),
-    ] {
-        assert!(
-            vals.iter().all(|v| v.is_finite()),
-            "{name} DMGS pdf should be finite: {vals:?}"
-        );
+
+    fn check<M>(name: &str, model: M, y: &[f64], x: &[f64])
+    where
+        M: DmgsModel + Derivatives + Clone + Sync,
+    {
+        let fit = fit(&model, &y, &model.setics(&y, &[10.0, 2.0]));
+        let cp = DmgsIntegrator::new(model.clone()).cp_pdf(&fit.ml_params, &y, &x);
+        let ml: Vec<f64> = x.iter().map(|&v| model.pdf(v, &fit.ml_params)).collect();
+        for (i, (&cpv, &mlv)) in cp.iter().zip(&ml).enumerate() {
+            assert!(cpv.is_finite() && cpv >= 0.0, "{name}[{i}] cp={cpv}");
+            assert!(mlv > 0.0, "{name}[{i}] ml={mlv}");
+            assert!(
+                (cpv - mlv).abs() > 0.0,
+                "{name}[{i}] DMGS correction is absent: cp={cpv} ml={mlv}"
+            );
+            assert!(
+                (cpv / mlv - 1.0).abs() < 0.5,
+                "{name}[{i}] DMGS correction is implausibly large: cp={cpv} ml={mlv}"
+            );
+        }
     }
+
+    check("cauchy", Cauchy, &y, &x);
+    check("logis", Logistic, &y, &x);
+    check("lst_k3", LstK3::new(5.0), &y, &x);
 }
 
 #[test]
@@ -333,4 +353,15 @@ fn uniform_single_observation_is_degenerate_not_bogus() {
     let (ml, cp) = fitdistcp_core::api::uniform_analytic_cdfs(&req.y, &req.x);
     assert!(ml.iter().all(|v| v.is_nan()));
     assert!(cp.iter().all(|v| v.is_nan()));
+    assert!(r.aic.is_nan() && r.maic.is_nan());
+
+    let repeated = fitdistcp_core::api::PredictionRequest {
+        y: vec![2.0, 2.0, 2.0],
+        ..req
+    };
+    let rr = fitdistcp_core::api::predict_uniform(&repeated);
+    assert!(rr.degenerate_fit);
+    assert!(!rr.convergence.is_converged());
+    assert!(rr.cp_quantiles.iter().all(|v| v.is_nan()));
+    assert!(rr.aic.is_nan() && rr.maic.is_nan());
 }

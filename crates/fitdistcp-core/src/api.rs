@@ -679,6 +679,16 @@ pub fn predict_gev_p123(
     r
 }
 
+fn uniform_endpoints(y: &[f64]) -> Option<(f64, f64, f64)> {
+    if y.len() < 2 {
+        return None;
+    }
+    let min = y.iter().copied().fold(f64::INFINITY, f64::min);
+    let max = y.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let range = max - min;
+    (range > 0.0 && range.is_finite()).then_some((min, max, range))
+}
+
 /// Exact uniform ML and calibrating-prior predictive CDFs.
 ///
 /// This is the reference `punif_formula`: the posterior predictive tail mass
@@ -686,12 +696,9 @@ pub fn predict_gev_p123(
 /// uncertain.
 pub fn uniform_analytic_cdfs(y: &[f64], x: &[f64]) -> (Vec<f64>, Vec<f64>) {
     let n = y.len() as f64;
-    let min = y.iter().copied().fold(f64::INFINITY, f64::min);
-    let max = y.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let range = max - min;
-    if y.len() < 2 || range <= 0.0 || !range.is_finite() {
+    let Some((min, max, range)) = uniform_endpoints(y) else {
         return (vec![f64::NAN; x.len()], vec![f64::NAN; x.len()]);
-    }
+    };
     let nm1 = n - 1.0;
     let np1 = n + 1.0;
     let mut ml = Vec::with_capacity(x.len());
@@ -719,10 +726,9 @@ pub fn uniform_analytic_cdfs(y: &[f64], x: &[f64]) -> (Vec<f64>, Vec<f64>) {
 pub fn predict_uniform(req: &PredictionRequest) -> FitResult {
     let y = &req.y;
     let n = y.len() as f64;
-    let min = y.iter().copied().fold(f64::INFINITY, f64::min);
-    let max = y.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let range = max - min;
-    let degenerate_fit = y.len() < 2 || range <= 0.0 || !range.is_finite();
+    let endpoints = uniform_endpoints(y);
+    let degenerate_fit = endpoints.is_none();
+    let (min, max, range) = endpoints.unwrap_or((f64::NAN, f64::NAN, f64::NAN));
     let ml_value = if degenerate_fit {
         f64::NAN
     } else {
