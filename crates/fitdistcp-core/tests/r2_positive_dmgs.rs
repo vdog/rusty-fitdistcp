@@ -366,3 +366,21 @@ fn alternate_dmgs_correction_is_present_at_small_n_and_vanishes_at_large_n() {
         max_rel_cp_ml(&lrlarge)
     );
 }
+
+#[test]
+fn invgauss_concentrated_cdf_near_mean_matches_integration() {
+    // Independent scipy.integrate values for mu=1, lambda=100.
+    let cases = [
+        (0.999, 0.515_905_264_895_861),
+        (1.0, 0.519_897_615_648_327),
+        (1.001, 0.523_883_982_511_557),
+    ];
+    for (x, expected) in cases {
+        close(
+            InvGauss.cdf(x, &[1.0, 100.0]),
+            expected,
+            3e-11,
+            "concentrated invgauss cdf",
+        );
+    }
+}
