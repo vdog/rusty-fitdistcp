@@ -52,7 +52,8 @@ pub fn bootstrap_indices(n: usize, nboot: usize, seed: u64) -> Vec<Vec<usize>> {
 ///
 /// Each of the `nboot` resamples of `y` is refitted from `init` (the model's
 /// `setics` heuristic is applied by [`crate::mle::fit`]). Rows whose refit is
-/// non-finite are returned as `NaN` so the row count always equals `nboot`.
+/// non-finite or outside the model's parameter space for that resample are
+/// returned as `NaN` so the row count always equals `nboot`.
 pub fn bootstrap<M: Derivatives>(
     model: &M,
     y: &[f64],
@@ -66,12 +67,17 @@ pub fn bootstrap<M: Derivatives>(
             let by: Vec<f64> = index.into_iter().map(|i| y[i]).collect();
             // A non-finite observation leaves the optimizer at its start,
             // which must not be reported as a fit.
-            // A constant resample has no positive-scale maximum either.
-            if by.iter().any(|v| !v.is_finite()) || is_constant(&by) {
+            if by.iter().any(|v| !v.is_finite()) {
+                return vec![f64::NAN; model.n_params()];
+            }
+            // One distinct value cannot identify two or more parameters (no
+            // positive-scale normal maximum exists), though it does identify
+            // a single one such as an exponential rate.
+            if model.n_params() > 1 && is_constant(&by) {
                 return vec![f64::NAN; model.n_params()];
             }
             let params = crate::mle::fit(model, &by, init).ml_params;
-            if params.iter().all(|v| v.is_finite()) {
+            if params.iter().all(|v| v.is_finite()) && model.valid_params_for(&params, &by) {
                 params
             } else {
                 vec![f64::NAN; model.n_params()]
@@ -102,7 +108,8 @@ fn hazen_quantile(sorted: &[f64], p: f64) -> f64 {
 ///
 /// `x` are the density/CDF evaluation points and `p` the quantile levels.
 /// Resamples whose refit is non-finite or outside the model's parameter space
-/// are excluded from the averages and the deviates.
+/// are excluded from the averages and the quantiles; `bs_deviates` keeps one
+/// slot per resample, `NaN` for an excluded one.
 pub fn bootstrap_predict<M: DmgsModel>(
     model: &M,
     y: &[f64],
@@ -128,9 +135,16 @@ pub fn bootstrap_predict<M: DmgsModel>(
     let bs_pdf = average(&|xi, th| model.pdf(xi, th));
     let bs_cdf = average(&|xi, th| model.cdf(xi, th));
     let mut rng = XorShift64Star::new(seed ^ 0xfeed_5eed_cafe_beef);
-    let bs_deviates: Vec<f64> = valid
+    let bs_deviates: Vec<f64> = theta_samples
         .iter()
-        .map(|th| model.quantile(rng.uniform(), th))
+        .map(|th| {
+            let u = rng.uniform();
+            if th.iter().all(|v| v.is_finite()) && model.valid_params(th) {
+                model.quantile(u, th)
+            } else {
+                f64::NAN
+            }
+        })
         .collect();
     let mut sorted: Vec<f64> = bs_deviates
         .iter()
@@ -493,6 +507,24 @@ mod tests {
         for (row, ix) in rows.iter().zip(&idx) {
             assert_eq!(ix[0] == ix[1], row.iter().all(|v| v.is_nan()));
         }
+        // Excluded resamples keep their deviate slot.
+        let b = bootstrap_predict(
+            &crate::models::Normal,
+            &y,
+            &[0.0, 1.0],
+            &[1.5],
+            &[0.5],
+            40,
+            5,
+        );
+        assert_eq!(b.bs_deviates.len(), 40);
+        for (d, row) in b.bs_deviates.iter().zip(&b.theta_samples) {
+            assert_eq!(d.is_nan(), row[0].is_nan());
+        }
+        assert!(b.bs_pdf[0].is_finite() && b.bs_quantiles[0].is_finite());
+        // A constant positive sample still has an exponential rate.
+        let rows = bootstrap(&crate::models::Exponential, &[2.0, 2.0, 2.0], &[1.0], 5, 5);
+        assert!(rows.iter().all(|r| r[0].is_finite()), "{rows:?}");
         // Three rows with two distinct predictor levels each: a resample that
         // keeps one level cannot estimate the slopes.
         let (y, t1, t2) = ([1.0, 2.0, 4.0], [0.0, 0.0, 1.0], [0.0, 1.0, 1.0]);
