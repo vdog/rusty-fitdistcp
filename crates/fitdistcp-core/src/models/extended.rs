@@ -298,19 +298,23 @@ pub(crate) fn invgauss_logpdf(y: f64, mean: f64, shape: f64) -> f64 {
 }
 
 fn log_normal_cdf_z(z: f64) -> f64 {
-    // Switch to the asymptotic log-tail before Phi(z) reaches the subnormal
-    // range. Taking log() of a subnormal CDF inherits large relative rounding
-    // error, which the inverse-Gaussian tail rescaling can amplify.
-    if z > -10.0 {
+    // For moderate z the ordinary CDF is accurate and log() is safe. Further
+    // into the left tail, evaluate the Mills ratio by its convergent continued
+    // fraction instead of taking log() of a tiny or rounded probability:
+    //   Phi(-x) / phi(x) = 1 / (x + 1/(x + 2/(x + 3/(...)))).
+    // This is smooth across the branch point and avoids both the subnormal
+    // rounding of Phi(z) and the underflowing exp(a)*Phi(b) product.
+    if z > -5.0 {
         return normal_cdf_z(z).ln();
     }
-    // Left-tail asymptotic expansion of log Phi(z). At z <= -10 the optimally
-    // truncated series is already accurate enough for the inverse-Gaussian CDF,
-    // and it avoids the common exp(a)*Phi(b) NaN/underflow product.
     let x = -z;
-    let inv2 = 1.0 / (x * x);
-    let series = 1.0 - inv2 + 3.0 * inv2 * inv2 - 15.0 * inv2.powi(3) + 105.0 * inv2.powi(4);
-    -0.5 * x * x - x.ln() - 0.5 * (2.0 * std::f64::consts::PI).ln() + series.ln()
+    const N: usize = 40;
+    let mut denom = x + N as f64;
+    for k in (1..N).rev() {
+        denom = x + k as f64 / denom;
+    }
+    let mills_ratio = 1.0 / denom;
+    -0.5 * x * x - 0.5 * (2.0 * std::f64::consts::PI).ln() + mills_ratio.ln()
 }
 
 pub(crate) fn invgauss_cdf(y: f64, mean: f64, shape: f64) -> f64 {

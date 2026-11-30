@@ -384,3 +384,23 @@ fn invgauss_concentrated_cdf_near_mean_matches_integration() {
         );
     }
 }
+
+#[test]
+fn invgauss_cdf_is_monotone_across_log_tail_branches() {
+    for shape in [1.0, 10.0, 100.0] {
+        let mut prev = 0.0;
+        for i in 0..240 {
+            let x = 0.02 * (1.04_f64).powi(i);
+            let cdf = InvGauss.cdf(x, &[1.0, shape]);
+            assert!(
+                cdf.is_finite(),
+                "nonfinite invgauss cdf shape={shape} x={x}"
+            );
+            assert!(
+                cdf + 2e-13 >= prev,
+                "invgauss cdf decreased shape={shape}: x={x} cdf={cdf} prev={prev}"
+            );
+            prev = cdf;
+        }
+    }
+}
