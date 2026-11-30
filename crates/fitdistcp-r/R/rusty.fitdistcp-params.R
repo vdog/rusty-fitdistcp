@@ -46,7 +46,8 @@
 #'   (`t0 = t[n0]`), used when `t0` is not supplied.
 #' @param n01,n02 1-based positional indices into `t1` and `t2` for the
 #'   two-predictor GEV.
-#' @param method For `tgev_cp`: `"boot"` returns bootstrap parameter refits;
+#' @param method For `tgev_cp`, `tnorm_cp` and `tnorm_p12_cp`: `"boot"` returns
+#'   bootstrap parameter refits;
 #'   any other value returns RUST posterior samples.
 #' @param a,b Numeric vectors of equal length (Phase 0 smoke-test helpers).
 #' @param values Numeric vector (Phase 0 smoke-test helper).

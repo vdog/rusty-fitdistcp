@@ -91,7 +91,7 @@ use fitdistcp_core::api::{
 };
 use fitdistcp_core::dmgs::DmgsModel;
 use fitdistcp_core::optional::{
-    bootstrap_predict, gev_custom_quantiles, gev_pwm_params, gpd_extra_models, BootstrapResult,
+    bootstrap, bootstrap_predict, dmgs_quantiles_with_prior, gev_custom_quantiles, gev_pwm_params, gpd_extra_models, norm_p12_bootstrap, norm_p12_bootstrap_predict, BootstrapResult, ThirdDerivatives,
     DEFAULT_BOOT_SEED,
 };
 use fitdistcp_core::models::{
@@ -533,6 +533,11 @@ fn gev_bootstrap(y: &[f64], x: &[f64], p: &[f64], nboot: usize) -> BootstrapResu
     )
 }
 
+/// Phase R3: bootstrap the normal and summarize it at the points `x`.
+fn norm_bootstrap(y: &[f64], x: &[f64], nboot: usize) -> BootstrapResult {
+    bootstrap_predict(&Normal, y, &[0.0, 1.0], x, &[], nboot, DEFAULT_BOOT_SEED)
+}
+
 /// Convert a `Vec<f64>` to an R `Doubles`.
 fn doubles(v: Vec<f64>) -> Doubles {
     Doubles::from_values(v)
@@ -883,7 +888,8 @@ fn qnorm_cp(
 
 /// Normal CP densities (reference `dnorm_cp`).
 #[extendr]
-fn dnorm_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+fn dnorm_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj, boot: Robj, nboot: Robj) -> Result<List> {
+    let nboot = boot_request(&boot, &nboot, 1000.0)?;
     let rust = logical_flag(&rust);
     let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
     let x = real_vec(&x, "x")?;
@@ -891,12 +897,17 @@ fn dnorm_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
     let mut req = make_request(x, y, vec![0.5], None, None, None);
     with_ru(&mut req, rust, nrust);
     let r = predict_analytic(AnalyticModel::Norm, &req, &[0.0, 1.0], false);
-    Ok(d_cp_list(&r, ANALYTIC_CPMETHOD, vec![]))
+    let bs_pdf: Robj = match nboot {
+        Some(nboot) => doubles(norm_bootstrap(&req.y, &req.x, nboot).bs_pdf).into(),
+        None => BOOT_NOT_SELECTED.into(),
+    };
+    Ok(d_cp_list(&r, ANALYTIC_CPMETHOD, vec![("bs_pdf", bs_pdf)]))
 }
 
 /// Normal CP CDFs (reference `pnorm_cp`).
 #[extendr]
-fn pnorm_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+fn pnorm_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj, boot: Robj, nboot: Robj) -> Result<List> {
+    let nboot = boot_request(&boot, &nboot, 1000.0)?;
     let rust = logical_flag(&rust);
     let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
     let x = real_vec(&x, "x")?;
@@ -906,7 +917,17 @@ fn pnorm_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
     let r = predict_analytic(AnalyticModel::Norm, &req, &[0.0, 1.0], false);
     let ml_cdf = cdf_at(&Normal, &r.ml_params, &y);
     let cp_cdf = cdf_at(&Normal, &r.cp_params, &y);
-    Ok(p_cp_list(&r, ml_cdf, cp_cdf, ANALYTIC_CPMETHOD, vec![]))
+    let bs_cdf: Robj = match nboot {
+        Some(nboot) => doubles(norm_bootstrap(&req.y, &req.x, nboot).bs_cdf).into(),
+        None => BOOT_NOT_SELECTED.into(),
+    };
+    Ok(p_cp_list(
+        &r,
+        ml_cdf,
+        cp_cdf,
+        ANALYTIC_CPMETHOD,
+        vec![("bs_cdf", bs_cdf)],
+    ))
 }
 
 /// Normal CP random deviates (reference `rnorm_cp`).
@@ -925,9 +946,18 @@ fn rnorm_cp(n: Robj, x: Robj, rust: Robj) -> Result<List> {
 /// Normal posterior theta samples (reference `tnorm_cp`; RUST — Phase 2).
 #[extendr]
 fn tnorm_cp(method: Robj, n: Robj, x: Robj) -> Result<List> {
-    let _ = method;
     let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
     let x = real_vec(&x, "x")?;
+    // Phase R3: `method = "boot"` returns bootstrap refits instead of RUST draws.
+    if method.as_str() == Some("boot") {
+        return Ok(t_cp_list(bootstrap(
+            &Normal,
+            &x,
+            &[0.0, 1.0],
+            n,
+            DEFAULT_BOOT_SEED,
+        )));
+    }
     let mut req = make_request(x, Vec::new(), vec![0.5], None, None, None);
     with_ru(&mut req, true, n);
     let r = predict_analytic(AnalyticModel::Norm, &req, &[0.0, 1.0], false);
@@ -4330,7 +4360,7 @@ fn tlst_p1k3_cp(n: Robj, x: Robj, t: Robj, kdf: Robj) -> Result<List> {
 
 // --- R2 `norm_p12` -----------------------------------------------------------
 #[extendr]
-fn qnorm_p12_cp(x: Robj, t1: Robj, t2: Robj, t01: Robj, t02: Robj, n01: Robj, n02: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+fn qnorm_p12_cp(x: Robj, t1: Robj, t2: Robj, t01: Robj, t02: Robj, n01: Robj, n02: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj, extramodels: Robj) -> Result<List> {
     let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
     let rust = logical_flag(&rust);
     let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
@@ -4348,11 +4378,19 @@ fn qnorm_p12_cp(x: Robj, t1: Robj, t2: Robj, t01: Robj, t02: Robj, n01: Robj, n0
     let init = model.setics(&req.y, &[]);
     let r = predict(model.clone(), &req, &init);
     let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    // Phase R3: Laplace's method (flat prior, zero third derivatives), evaluated
+    // at the centered ML estimate.
+    let lp_quantiles: Robj = if logical_flag(&extramodels) {
+        doubles(dmgs_quantiles_with_prior(&model, &r.ml_params, &req.y, &req.p, &[0.0; 4], ThirdDerivatives::Zero)).into()
+    } else {
+        EXTRAMODELS_NOT_SELECTED.into()
+    };
     let r = decenter_fit_pairs(&r, &[(0, 1, model.mean_t1()), (2, 3, model.mean_t2())]);
-    Ok(q_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+    Ok(q_cp_list(&r, RHP_DMGS_CPMETHOD, vec![("lp_quantiles", lp_quantiles)]))
 }
 #[extendr]
-fn dnorm_p12_cp(x: Robj, t1: Robj, t2: Robj, t01: Robj, t02: Robj, n01: Robj, n02: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+fn dnorm_p12_cp(x: Robj, t1: Robj, t2: Robj, t01: Robj, t02: Robj, n01: Robj, n02: Robj, y: Robj, rust: Robj, nrust: Robj, boot: Robj, nboot: Robj) -> Result<List> {
+    let nboot = boot_request(&boot, &nboot, 10.0)?;
     let rust = logical_flag(&rust);
     let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
     let x = real_vec(&x, "x")?;
@@ -4365,14 +4403,22 @@ fn dnorm_p12_cp(x: Robj, t1: Robj, t2: Robj, t01: Robj, t02: Robj, n01: Robj, n0
     let y = real_vec(&y, "y")?;
     let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
     with_ru(&mut req, rust, nrust);
+    let bs_pdf: Robj = match nboot {
+        Some(nboot) => {
+            let th = norm_p12_bootstrap(&x, &t1, &t2, nboot, DEFAULT_BOOT_SEED);
+            doubles(norm_p12_bootstrap_predict(&th, t01, t02, &y).0).into()
+        }
+        None => BOOT_NOT_SELECTED.into(),
+    };
     let model = NormalP12::new(t1, t2, t01, t02, n01v.unwrap_or(1.0), n02v.unwrap_or(1.0));
     let init = model.setics(&req.y, &[]);
     let r = predict(model.clone(), &req, &init);
     let r = decenter_fit_pairs(&r, &[(0, 1, model.mean_t1()), (2, 3, model.mean_t2())]);
-    Ok(d_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+    Ok(d_cp_list(&r, RHP_DMGS_CPMETHOD, vec![("bs_pdf", bs_pdf)]))
 }
 #[extendr]
-fn pnorm_p12_cp(x: Robj, t1: Robj, t2: Robj, t01: Robj, t02: Robj, n01: Robj, n02: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+fn pnorm_p12_cp(x: Robj, t1: Robj, t2: Robj, t01: Robj, t02: Robj, n01: Robj, n02: Robj, y: Robj, rust: Robj, nrust: Robj, boot: Robj, nboot: Robj) -> Result<List> {
+    let nboot = boot_request(&boot, &nboot, 10.0)?;
     let rust = logical_flag(&rust);
     let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
     let x = real_vec(&x, "x")?;
@@ -4385,13 +4431,20 @@ fn pnorm_p12_cp(x: Robj, t1: Robj, t2: Robj, t01: Robj, t02: Robj, n01: Robj, n0
     let y = real_vec(&y, "y")?;
     let mut req = make_request(x.clone(), y.clone(), vec![0.5], None, None, None);
     with_ru(&mut req, rust, nrust);
+    let bs_cdf: Robj = match nboot {
+        Some(nboot) => {
+            let th = norm_p12_bootstrap(&x, &t1, &t2, nboot, DEFAULT_BOOT_SEED);
+            doubles(norm_p12_bootstrap_predict(&th, t01, t02, &y).1).into()
+        }
+        None => BOOT_NOT_SELECTED.into(),
+    };
     let model = NormalP12::new(t1, t2, t01, t02, n01v.unwrap_or(1.0), n02v.unwrap_or(1.0));
     let init = model.setics(&req.y, &[]);
     let r = predict(model.clone(), &req, &init);
     let ml_cdf = cdf_at(&model, &r.ml_params, &y);
     let cp_cdf = cdf_at(&model, &r.cp_params, &y);
     let r = decenter_fit_pairs(&r, &[(0, 1, model.mean_t1()), (2, 3, model.mean_t2())]);
-    Ok(p_cp_list(&r, ml_cdf, cp_cdf, RHP_DMGS_CPMETHOD, vec![]))
+    Ok(p_cp_list(&r, ml_cdf, cp_cdf, RHP_DMGS_CPMETHOD, vec![("bs_cdf", bs_cdf)]))
 }
 #[extendr]
 fn rnorm_p12_cp(n: Robj, x: Robj, t1: Robj, t2: Robj, t01: Robj, t02: Robj, n01: Robj, n02: Robj, rust: Robj) -> Result<List> {
@@ -4414,11 +4467,15 @@ fn rnorm_p12_cp(n: Robj, x: Robj, t1: Robj, t2: Robj, t01: Robj, t02: Robj, n01:
     Ok(r_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
 }
 #[extendr]
-fn tnorm_p12_cp(n: Robj, x: Robj, t1: Robj, t2: Robj) -> Result<List> {
+fn tnorm_p12_cp(n: Robj, x: Robj, t1: Robj, t2: Robj, method: Robj) -> Result<List> {
     let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
     let x = real_vec(&x, "x")?;
     let t1 = opt_real_vec(&t1, "t1")?.unwrap_or_default();
     let t2 = opt_real_vec(&t2, "t2")?.unwrap_or_default();
+    // Phase R3: `method = "boot"` returns paired-bootstrap refits.
+    if method.as_str() == Some("boot") {
+        return Ok(t_cp_list(norm_p12_bootstrap(&x, &t1, &t2, n, DEFAULT_BOOT_SEED)));
+    }
     let t01 = 0.0;
     let t02 = 0.0;
     let n01v = Some(1.0);

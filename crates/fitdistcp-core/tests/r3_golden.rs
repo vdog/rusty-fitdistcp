@@ -128,3 +128,37 @@ fn gpd_extramodels_match_reference() {
         }
     }
 }
+
+#[test]
+fn norm_p12_laplace_quantiles_match_reference() {
+    use fitdistcp_core::models::NormalP12;
+    use fitdistcp_core::optional::{dmgs_quantiles_with_prior, ThirdDerivatives};
+    let fx = fixture();
+    let cases = fx["norm_p12"].as_array().unwrap();
+    assert!(!cases.is_empty());
+    for case in cases {
+        let y = vecf(case, "dataset");
+        let p = vecf(case, "probabilities");
+        let model = NormalP12::new(
+            vecf(case, "t1"),
+            vecf(case, "t2"),
+            case["t01"].as_f64().unwrap(),
+            case["t02"].as_f64().unwrap(),
+            1.0,
+            1.0,
+        );
+        // The reference reports raw-coordinate parameters; the model works in
+        // centered coordinates.
+        let mut ml = vecf(case, "ml_params");
+        ml[0] += ml[1] * model.mean_t1();
+        ml[2] += ml[3] * model.mean_t2();
+        let got = dmgs_quantiles_with_prior(&model, &ml, &y, &p, &[0.0; 4], ThirdDerivatives::Zero);
+        assert_close(
+            "norm_p12 lp_quantiles",
+            &got,
+            &vecf(case, "lp_quantiles"),
+            DMGS_RTOL,
+            1e-9,
+        );
+    }
+}

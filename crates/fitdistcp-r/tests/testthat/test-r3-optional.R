@@ -77,3 +77,46 @@ test_that("qgpd_k1_cp extramodels returns the three prior variants", {
   expect_false(isTRUE(all.equal(g$lp_quantiles, g$lp2_quantiles)))
   expect_false(isTRUE(all.equal(g$lp2_quantiles, g$dpi_quantiles)))
 })
+
+test_that("normal bootstrap outputs are wired", {
+  x <- c(9.1, 10.4, 11.2, 9.8, 10.9, 12.3, 10.1, 11.7, 9.5, 10.6)
+  y <- c(9, 10.5, 12)
+  expect_identical(dnorm_cp(x, y)$bs_pdf, "bootstrap not selected")
+  expect_identical(pnorm_cp(x, y)$bs_cdf, "bootstrap not selected")
+  d <- dnorm_cp(x, y, boot = TRUE, nboot = 200)
+  p <- pnorm_cp(x, y, boot = TRUE, nboot = 200)
+  expect_length(d$bs_pdf, 3)
+  expect_true(all(d$bs_pdf > 0))
+  expect_true(all(diff(p$bs_cdf) > 0) && all(p$bs_cdf > 0 & p$bs_cdf < 1))
+  expect_equal(d$bs_pdf, d$ml_pdf, tolerance = 0.25)
+  th <- tnorm_cp("boot", 50, x)$theta_samples
+  expect_equal(dim(th), c(50L, 2L))
+  expect_equal(mean(th[, 1]), mean(x), tolerance = 0.05)
+  expect_equal(th, tnorm_cp("boot", 50, x)$theta_samples)
+})
+
+test_that("norm_p12 bootstrap and Laplace quantiles are wired", {
+  grid <- seq(0, 1, length.out = 30)
+  t1 <- seq(-1, 1, length.out = 30)
+  t2 <- t1 + 0.2 * t1 * t1 + 0.17 * sin(9 * t1)
+  x <- 10 + 1.5 * t1 + 0.35 * sin(17 * grid) + 0.11 * cos(31 * grid)
+  y <- c(9, 10.5, 12)
+  q0 <- qnorm_p12_cp(x, t1, t2, t01 = 0.5, t02 = 0.3, p = c(0.1, 0.5, 0.9))
+  expect_identical(q0$lp_quantiles, "extramodels not selected")
+  q <- qnorm_p12_cp(x, t1, t2, t01 = 0.5, t02 = 0.3, p = c(0.1, 0.5, 0.9),
+                    extramodels = TRUE)
+  expect_true(all(is.finite(q$lp_quantiles)) && all(diff(q$lp_quantiles) > 0))
+  expect_false(isTRUE(all.equal(q$lp_quantiles, q$ml_quantiles)))
+  expect_equal(q$cp_quantiles, q0$cp_quantiles)
+  expect_identical(dnorm_p12_cp(x, t1, t2, t01 = 0.5, t02 = 0.3, y = y)$bs_pdf,
+                   "bootstrap not selected")
+  d <- dnorm_p12_cp(x, t1, t2, t01 = 0.5, t02 = 0.3, y = y, boot = TRUE, nboot = 20)
+  p <- pnorm_p12_cp(x, t1, t2, t01 = 0.5, t02 = 0.3, y = y, boot = TRUE, nboot = 20)
+  expect_length(d$bs_pdf, 3)
+  expect_true(all(is.finite(d$bs_pdf)) && all(d$bs_pdf >= 0))
+  expect_true(all(diff(p$bs_cdf) >= 0) && all(p$bs_cdf >= 0 & p$bs_cdf <= 1))
+  th <- tnorm_p12_cp(15, x, t1, t2, method = "boot")$theta_samples
+  expect_equal(dim(th), c(15L, 4L))
+  expect_equal(mean(th[, 2]), q$ml_params[2], tolerance = 0.2)
+  expect_equal(dim(tnorm_p12_cp(15, x, t1, t2)$theta_samples), c(15L, 4L))
+})

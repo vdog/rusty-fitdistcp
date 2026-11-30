@@ -60,10 +60,28 @@ gpd_cases <- lapply(names(gpd_sets), function(nm) {
 })
 gpd_cases <- do.call(c, gpd_cases)
 
+# norm_p12: Laplace-method quantiles (`extramodels = TRUE`).
+np12_n <- 40L
+np12_t1 <- seq(-1, 1, length.out = np12_n)
+np12_t2 <- np12_t1 + 0.2 * np12_t1^2 + 0.17 * sin(9 * np12_t1)
+np12_x <- 10 + 1.5 * np12_t1 + exp(0.2 + 0.4 * np12_t2) * rnorm(np12_n)
+np12_p <- c(0.01, 0.1, 0.5, 0.9, 0.99)
+np12_q <- qnorm_p12_cp(np12_x, np12_t1, np12_t2, t01 = 0.6, t02 = 0.4,
+                       p = np12_p, extramodels = TRUE)
+norm_p12_cases <- list(list(
+  name = "norm_p12",
+  dataset = np12_x, t1 = np12_t1, t2 = np12_t2, t01 = 0.6, t02 = 0.4,
+  probabilities = np12_p,
+  ml_params = as.numeric(np12_q$ml_params),
+  ml_quantiles = as.numeric(np12_q$ml_quantiles),
+  lp_quantiles = as.numeric(np12_q$lp_quantiles)
+))
+
 out <- list(
   reference_version = "0.2.3",
   gev = gev_cases,
-  gpd = gpd_cases
+  gpd = gpd_cases,
+  norm_p12 = norm_p12_cases
 )
 writeLines(
   toJSON(out, digits = NA, auto_unbox = TRUE, pretty = TRUE),

@@ -56,7 +56,8 @@ models.}
 \item{n01, n02}{1-based positional indices into \code{t1} and \code{t2} for the
 two-predictor GEV.}
 
-\item{method}{For \code{tgev_cp}: \code{"boot"} returns bootstrap parameter refits;
+\item{method}{For \code{tgev_cp}, \code{tnorm_cp} and \code{tnorm_p12_cp}: \code{"boot"} returns
+bootstrap parameter refits;
 any other value returns RUST posterior samples.}
 
 \item{a, b}{Numeric vectors of equal length (Phase 0 smoke-test helpers).}

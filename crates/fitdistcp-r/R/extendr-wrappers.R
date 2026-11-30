@@ -36,13 +36,13 @@ qnorm_cp <- function(x, p, rust = FALSE, nrust = 100000, waicscores = FALSE, log
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-dnorm_cp <- function(x, y, rust = FALSE, nrust = 1000) .Call(wrap__dnorm_cp, x, y, rust, nrust)
+dnorm_cp <- function(x, y, rust = FALSE, nrust = 1000, boot = FALSE, nboot = 1000) .Call(wrap__dnorm_cp, x, y, rust, nrust, boot, nboot)
 
 #' Normal CP CDFs (reference `pnorm_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-pnorm_cp <- function(x, y, rust = FALSE, nrust = 1000) .Call(wrap__pnorm_cp, x, y, rust, nrust)
+pnorm_cp <- function(x, y, rust = FALSE, nrust = 1000, boot = FALSE, nboot = 1000) .Call(wrap__pnorm_cp, x, y, rust, nrust, boot, nboot)
 
 #' Normal CP random deviates (reference `rnorm_cp`).
 #' @inheritParams fitdistcp_params
@@ -731,15 +731,15 @@ tlst_p1k3_cp <- function(n, x, t, kdf = 10) .Call(wrap__tlst_p1k3_cp, n, x, t, k
 
 #' R2 norm_p12 quantiles.
 #' @export
-qnorm_p12_cp <- function(x, t1, t2, t01 = NA, t02 = NA, n01 = NA, n02 = NA, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qnorm_p12_cp, x, t1, t2, t01, t02, n01, n02, p, waicscores, logscores, rust, nrust)
+qnorm_p12_cp <- function(x, t1, t2, t01 = NA, t02 = NA, n01 = NA, n02 = NA, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, extramodels = FALSE) .Call(wrap__qnorm_p12_cp, x, t1, t2, t01, t02, n01, n02, p, waicscores, logscores, rust, nrust, extramodels)
 #' @export
-dnorm_p12_cp <- function(x, t1, t2, t01 = NA, t02 = NA, n01 = NA, n02 = NA, y = x, rust = FALSE, nrust = 1000) .Call(wrap__dnorm_p12_cp, x, t1, t2, t01, t02, n01, n02, y, rust, nrust)
+dnorm_p12_cp <- function(x, t1, t2, t01 = NA, t02 = NA, n01 = NA, n02 = NA, y = x, rust = FALSE, nrust = 1000, boot = FALSE, nboot = 10) .Call(wrap__dnorm_p12_cp, x, t1, t2, t01, t02, n01, n02, y, rust, nrust, boot, nboot)
 #' @export
-pnorm_p12_cp <- function(x, t1, t2, t01 = NA, t02 = NA, n01 = NA, n02 = NA, y = x, rust = FALSE, nrust = 1000) .Call(wrap__pnorm_p12_cp, x, t1, t2, t01, t02, n01, n02, y, rust, nrust)
+pnorm_p12_cp <- function(x, t1, t2, t01 = NA, t02 = NA, n01 = NA, n02 = NA, y = x, rust = FALSE, nrust = 1000, boot = FALSE, nboot = 10) .Call(wrap__pnorm_p12_cp, x, t1, t2, t01, t02, n01, n02, y, rust, nrust, boot, nboot)
 #' @export
 rnorm_p12_cp <- function(n, x, t1, t2, t01 = NA, t02 = NA, n01 = NA, n02 = NA, rust = FALSE) .Call(wrap__rnorm_p12_cp, n, x, t1, t2, t01, t02, n01, n02, rust)
 #' @export
-tnorm_p12_cp <- function(n, x, t1, t2) .Call(wrap__tnorm_p12_cp, n, x, t1, t2)
+tnorm_p12_cp <- function(n, x, t1, t2, method = "rust") .Call(wrap__tnorm_p12_cp, n, x, t1, t2, method)
 
 #' R2 gev_p123 quantiles.
 #' @export

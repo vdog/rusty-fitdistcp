@@ -220,6 +220,91 @@ pub fn gev_pwm_params(x: &[f64]) -> [f64; 3] {
     [mu, sigma, xi]
 }
 
+/// Bootstrap of the `norm_p12` parameters with paired resampling.
+///
+/// Each resample draws `(y, t1, t2)` rows together, refits from the model's
+/// regression start, and reports `[a, b, c, d]` in the caller's raw predictor
+/// coordinates (`mean = a + b t1`, `log sd = c + d t2`), as the reference
+/// `tnorm_p12_cp("boot", ...)` does after decentering. Rows whose refit is
+/// non-finite are `NaN`. Returns no rows when the input lengths differ.
+pub fn norm_p12_bootstrap(
+    y: &[f64],
+    t1: &[f64],
+    t2: &[f64],
+    nboot: usize,
+    seed: u64,
+) -> Vec<Vec<f64>> {
+    use crate::models::NormalP12;
+    if t1.len() != y.len() || t2.len() != y.len() {
+        return Vec::new();
+    }
+    bootstrap_indices(y.len(), nboot, seed)
+        .into_iter()
+        .map(|index| {
+            let by: Vec<f64> = index.iter().map(|&i| y[i]).collect();
+            let bt1: Vec<f64> = index.iter().map(|&i| t1[i]).collect();
+            let bt2: Vec<f64> = index.iter().map(|&i| t2[i]).collect();
+            let finite = |v: &[f64]| v.iter().all(|x| x.is_finite());
+            if !(finite(&by) && finite(&bt1) && finite(&bt2)) {
+                return vec![f64::NAN; 4];
+            }
+            let model = NormalP12::new(bt1, bt2, 0.0, 0.0, 1.0, 1.0);
+            let init = model.setics(&by, &[]);
+            let mut th = crate::mle::fit(&model, &by, &init).ml_params;
+            if th.len() != 4 || !finite(&th) {
+                return vec![f64::NAN; 4];
+            }
+            // The model centers each predictor by its (resample) mean.
+            th[0] -= th[1] * model.mean_t1();
+            th[2] -= th[3] * model.mean_t2();
+            th
+        })
+        .collect()
+}
+
+/// Bootstrap predictive density and CDF of `norm_p12` at the points `x` for
+/// the prediction point `(t01, t02)`, averaged over the finite rows of
+/// `theta` (as returned by [`norm_p12_bootstrap`]). Returns `(bs_pdf, bs_cdf)`.
+pub fn norm_p12_bootstrap_predict(
+    theta: &[Vec<f64>],
+    t01: f64,
+    t02: f64,
+    x: &[f64],
+) -> (Vec<f64>, Vec<f64>) {
+    let normal = crate::models::Normal;
+    let valid: Vec<[f64; 2]> = theta
+        .iter()
+        .filter(|th| th.len() == 4 && th.iter().all(|v| v.is_finite()))
+        .map(|th| [th[0] + t01 * th[1], (th[2] + t02 * th[3]).exp()])
+        .filter(|ms| ms[1].is_finite() && ms[1] > 0.0)
+        .collect();
+    if valid.is_empty() {
+        return (vec![f64::NAN; x.len()], vec![f64::NAN; x.len()]);
+    }
+    let nv = valid.len() as f64;
+    let pdf = x
+        .iter()
+        .map(|&xi| {
+            valid
+                .iter()
+                .map(|ms| DmgsModel::pdf(&normal, xi, ms))
+                .sum::<f64>()
+                / nv
+        })
+        .collect();
+    let cdf = x
+        .iter()
+        .map(|&xi| {
+            valid
+                .iter()
+                .map(|ms| DmgsModel::cdf(&normal, xi, ms))
+                .sum::<f64>()
+                / nv
+        })
+        .collect();
+    (pdf, cdf)
+}
+
 /// Which third-derivative tensor a DMGS variant uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThirdDerivatives {
@@ -360,6 +445,33 @@ mod tests {
         (0..n)
             .map(|_| DmgsModel::quantile(&GenExtreme, rng.uniform(), params))
             .collect()
+    }
+
+    #[test]
+    fn norm_p12_bootstrap_recovers_raw_coordinates() {
+        let n = 200;
+        let mut rng = XorShift64Star::new(11);
+        let t1: Vec<f64> = (0..n).map(|i| 5.0 + i as f64 / 20.0).collect();
+        let t2: Vec<f64> = (0..n).map(|i| ((i * 7) % 13) as f64 / 13.0).collect();
+        let y: Vec<f64> = (0..n)
+            .map(|i| {
+                // Sum of 12 uniforms minus 6: approximately standard normal.
+                let z: f64 = (0..12).map(|_| rng.uniform()).sum::<f64>() - 6.0;
+                1.0 + 0.5 * t1[i] + (-0.5 + 0.8 * t2[i]).exp() * z
+            })
+            .collect();
+        let th = norm_p12_bootstrap(&y, &t1, &t2, 40, 3);
+        assert_eq!(th.len(), 40);
+        let mean = |k: usize| th.iter().map(|r| r[k]).sum::<f64>() / th.len() as f64;
+        assert!((mean(0) - 1.0).abs() < 0.3, "a = {}", mean(0));
+        assert!((mean(1) - 0.5).abs() < 0.05, "b = {}", mean(1));
+        assert!((mean(2) + 0.5).abs() < 0.3, "c = {}", mean(2));
+        assert!((mean(3) - 0.8).abs() < 0.4, "d = {}", mean(3));
+        let grid = [-100.0, 5.0, 100.0];
+        let (pdf, cdf) = norm_p12_bootstrap_predict(&th, 8.0, 0.5, &grid);
+        assert!(pdf[1] > 0.0 && pdf[0] < 1e-12);
+        assert!(cdf[0] < 1e-9 && cdf[2] > 1.0 - 1e-9 && cdf[1] > 0.0 && cdf[1] < 1.0);
+        assert!(norm_p12_bootstrap(&y, &t1[..5], &t2, 3, 1).is_empty());
     }
 
     #[test]

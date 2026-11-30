@@ -22,7 +22,7 @@ Enforcement call sites (where the guard actually changes output):
   single-fit validity check)
 - `api.rs:1138` (fit validity / `degenerate_fit` flag); `revert2ml` is read at
   `:1127` (GEV), `:1290` (GPD), `:1886` (GEV-p1), `:1982` (GEV-p12)
-- R binding `crates/fitdistcp-r/src/rust/src/lib.rs:1082+` (29 `revert2ml` occurrences,
+- R binding `crates/fitdistcp-r/src/rust/src/lib.rs:1112+` (29 `revert2ml` occurrences,
   all via the model method)
 - Py binding `crates/fitdistcp-py/src/lib.rs:1676+` (28 occurrences);
   note `:1870` and `:1903` use raw `shape <= -1.0` instead of the model method.

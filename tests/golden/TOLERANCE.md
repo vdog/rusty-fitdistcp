@@ -924,7 +924,7 @@ fixture: [`r3_golden.json`](r3_golden.json).
 
 | Constant | rtol | atol | Applies to |
 |---|---:|---:|---|
-| `DMGS_RTOL` | `1e-6` | `1e-9` | GEV `custom_quantiles`; GPD `lp_quantiles`, `lp2_quantiles`, `dpi_quantiles`. |
+| `DMGS_RTOL` | `1e-6` | `1e-9` | GEV `custom_quantiles`; GPD `lp_quantiles`, `lp2_quantiles`, `dpi_quantiles`; `norm_p12` `lp_quantiles`. |
 | `PWM_RTOL` / `PWM_ATOL` | `5e-4` | `5e-4` | GEV `pw_params`. |
 
 **Rationale.** The DMGS variants are evaluated at the reference's own

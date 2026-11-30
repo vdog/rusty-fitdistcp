@@ -1,12 +1,12 @@
 # Remaining R Port — Roadmap
 
-Status: **in progress** — R1 done, R2 done (merged in PR #14; two golden exceptions documented as reference-optimizer artifacts in `tests/golden/TOLERANCE.md` §9), R3 started (core module plus the GEV/GPD binding surface landed; remaining wiring listed in §5.4), R4–R6 not started.
+Status: **in progress** — R1 done, R2 done (merged in PR #14; two golden exceptions documented as reference-optimizer artifacts in `tests/golden/TOLERANCE.md` §9), R3 done (§5.4), R4–R6 not started.
 
 | Phase | State |
 |---|---|
 | R1 — WAIC / log scores | **done** |
 | R2 — 26 missing families | **done** (2 documented golden exceptions) |
-| R3 — optional outputs | **in progress** (§5.4) |
+| R3 — optional outputs | **done** (§5.4) |
 | R4 — model selection | not started |
 | R5 — reliability testing | not started |
 | R6 — extras | not started |
@@ -54,7 +54,7 @@ What is **not** ported:
    fixture records those reference gaps as null.
 2. ~~**26 model families** (listed in §4).~~ Implemented through core, posterior sampling, diagnostics, R/Python bindings, and the combined R2 golden fixture; two numerical-golden exceptions remain documented as reference-optimizer artifacts in `tests/golden/TOLERANCE.md` §9.
 3. **Optional outputs**: `boot`/`nboot`, `pwm`, `customprior`/`extramodels` —
-   R3 in progress; see §5.4 for what has landed and what remains.
+   R3 done; see §5.4.
 4. **Model selection**: `ms_flat_1tail`, `ms_flat_2tail`, `ms_predictors_1tail`,
    `ms_predictors_2tail`.
 5. **Reliability testing**: `reltest` is a simplified 8-model version;
@@ -303,20 +303,25 @@ Landed (core `crates/fitdistcp-core/src/optional.rs`; fixture
 - [x] Python: `genextreme.ppf(pwm, extramodels, customprior)`,
       `genpareto.ppf(extramodels, customprior)`.
 
-Remaining:
+- [x] R normal: `dnorm_cp`/`pnorm_cp(boot, nboot)`, `tnorm_cp("boot", ...)`.
+- [x] R `norm_p12`: `dnorm_p12_cp`/`pnorm_p12_cp(boot, nboot)` and
+      `tnorm_p12_cp(method = "boot")` with paired `(x, t1, t2)` resampling
+      (core `norm_p12_bootstrap`), plus `qnorm_p12_cp(extramodels)` →
+      `lp_quantiles` (golden-checked at `1e-6`).
 
-- [ ] Bootstrap binding wiring for the other families the reference exposes it
-      on (`dnorm_cp`/`pnorm_cp`/`tnorm_cp`, `norm_p12`); the core function
-      already supports them. Predictor families need paired resampling of the
-      predictor rows, which is a small extension of `bootstrap_indices`.
-- [ ] Python `bs_*` outputs (the Python reference surface has no bootstrap
-      fields; add only if wanted).
-- [ ] `custom_mean` (GEV) and the `means`-driven extramodel means. The
-      reference `gev_means` reports the flat-prior mean as infinite; port
-      together with the remaining `means` work.
-- [ ] `extramodels` on the GEV predictor families (`gev_p1`, `gev_p1n`,
-      `gev_p12`, `gev_p123`) and on the GPD `d/p/r` accessors, where the
-      reference accepts the argument.
+Nothing further to port in R3. The reference items below have no numerical
+content of their own:
+
+- `extramodels` on `gev_p1`, `gev_p1n`, `gev_p12`, `gev_p123` and on the GPD
+  `d/p/r/t` accessors is accepted by the reference but changes no returned
+  field (`gev_p123` computes a `crhp_mle_quantiles` it never returns), so the
+  port does not add the argument.
+- `custom_mean` (GEV) is `Inf` in the reference whenever it is computed. It
+  stays `NaN` in the port together with `ml_mean`/`cp_mean`, because the R
+  wrappers do not expose `means` at all (existing documented deviation); it
+  moves with that work, not R3. For the same reason `means = TRUE` does not
+  switch the extramodel quantiles on, as it does in the reference.
+- Python has no bootstrap outputs: its API carries no `boot` argument.
 
 Deliberate deviations from the reference:
 
@@ -327,6 +332,8 @@ Deliberate deviations from the reference:
   by `nboot`, which is only a mean when the two are equal.
 - `rgev_cp` takes `boot = TRUE`; the reference selects it with
   `method = "boot"`.
+- `tnorm_p12_cp(n, x, t1, t2, method = "rust")` takes `method` last; the
+  reference takes it first. The existing positional signature is kept.
 - The PWM shape root is solved to machine precision; the reference stops at
   `uniroot`'s default tolerance, so `pw_params` agree to about `1e-4`.
 
@@ -434,9 +441,9 @@ Update this table as each phase lands.
 |---|---|---|---|---|
 | Families | 26 + 11 | 37 (2 golden exceptions) | R2 done | R + Python |
 | WAIC / log scores | all | wired for all families | R1 done | R + Python |
-| Bootstrap | norm, norm_p12, GEV | core generic; GEV wired, others placeholder | R3 in progress | R |
-| PWM | GEV | done | R3 | R + Python |
-| Custom prior / extramodels | GEV, GPD | quantiles done for `qgev_cp`/`qgpd_k1_cp`; means and predictor families pending | R3 in progress | R + Python |
+| Bootstrap | norm, norm_p12, GEV | done | R3 done | R |
+| PWM | GEV | done | R3 done | R + Python |
+| Custom prior / extramodels | GEV, GPD, norm_p12 | done (quantiles; means follow the `means` deviation) | R3 done | R + Python (GEV, GPD) |
 | Model selection | 4 functions | none | R4 | R only |
 | `reltest` | 37 models | 8 models | R5 | R only |
 | `reltest2` | 3 models | none | R5 | R only |

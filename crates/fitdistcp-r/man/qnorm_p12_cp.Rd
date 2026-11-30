@@ -16,7 +16,8 @@ qnorm_p12_cp(
   rust = FALSE,
   nrust = 1e+05,
   waicscores = FALSE,
-  logscores = FALSE
+  logscores = FALSE,
+  extramodels = FALSE
 )
 }
 \description{
