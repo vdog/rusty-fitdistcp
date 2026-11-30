@@ -956,3 +956,76 @@ def test_r3_genpareto_extramodels():
         assert np.all(np.isfinite(on[key]))
     assert not np.allclose(on["lp_quantiles"], on["lp2_quantiles"])
     assert not np.allclose(on["lp2_quantiles"], on["dpi_quantiles"])
+
+
+# ---------------------------------------------------------------------------
+# Issue 18: monotone guard on unsorted `p`, flagged predictor NaNs.
+# ---------------------------------------------------------------------------
+
+_I18_X = 1 + 0.5 * (
+    (-np.log(np.random.default_rng(3).uniform(size=30))) ** (-0.1) - 1
+) / 0.1
+
+
+@pytest.mark.parametrize("name", ["genextreme", "genpareto"])
+def test_issue18_unsorted_p_matches_sorted_p(name):
+    model = getattr(rusty_fitdistcp, name)
+    p = np.array([0.9, 0.5, 0.99])
+    order = np.argsort(p)
+    unsorted = model.ppf(_I18_X, p=p)
+    ascending = model.ppf(_I18_X, p=p[order])
+    np.testing.assert_allclose(
+        unsorted["cp_quantiles"][order], ascending["cp_quantiles"], rtol=1e-12
+    )
+    assert not unsorted["cp_monotone_clamped"]
+
+
+def test_issue18_unsorted_p_reference_values():
+    r = rusty_fitdistcp.genextreme.ppf(_I18_X, p=np.array([0.9, 0.5, 0.99]))
+    np.testing.assert_allclose(r["cp_quantiles"], [2.218, 1.165, 3.702], atol=2e-3)
+
+
+@pytest.mark.parametrize("name", ["genextreme", "genpareto"])
+def test_issue18_rvs_cp_deviates_are_distinct(name):
+    r = getattr(rusty_fitdistcp, name).rvs(2000, _I18_X)
+    assert len(np.unique(r["cp_deviates"])) == 2000
+    assert not np.all(np.diff(r["cp_deviates"]) >= 0)
+
+
+def test_issue18_constant_predictor_nan_is_flagged():
+    from rusty_fitdistcp import genextreme_p1, genextreme_p12
+
+    p = np.array([0.5, 0.9])
+    const = np.ones(_I18_X.size)
+    t1 = np.arange(_I18_X.size) / _I18_X.size
+
+    r = genextreme_p1.ppf(_I18_X, const, t0=1.0, p=p)
+    assert np.all(np.isnan(r["cp_quantiles"]))
+    assert r["degenerate_fit"]
+
+    r = genextreme_p12.ppf(_I18_X, t1, const, t01=0.5, t02=1.0, p=p)
+    assert np.all(np.isnan(r["cp_quantiles"]))
+    assert r["degenerate_fit"]
+
+    r = genextreme_p1.ppf(_I18_X, t1, t0=0.5, p=p)
+    assert np.all(np.isfinite(r["cp_quantiles"]))
+    assert not r["degenerate_fit"]
+
+
+def test_issue18_constant_predictor_nan_is_flagged_on_every_method():
+    model = rusty_fitdistcp.gev_p1n
+    t = np.ones((_I18_X.size, 1))
+
+    r = model.ppf(_I18_X, t, p=np.array([0.5, 0.9]), n0=1)
+    assert np.all(np.isnan(r["cp_quantiles"])) and r["degenerate_fit"]
+    r = model.pdf(_I18_X, t)
+    assert np.all(np.isnan(r["cp_pdf"])) and r["degenerate_fit"]
+    r = model.rvs(5, _I18_X, t)
+    assert np.all(np.isnan(r["cp_deviates"])) and r["degenerate_fit"]
+
+
+def test_issue18_endpoint_probability_does_not_flag_a_valid_fit():
+    x = np.random.default_rng(1).gumbel(size=30)
+    r = rusty_fitdistcp.gumbel.ppf(x, p=np.array([0.0, 0.5, 1.0]))
+    assert np.isfinite(r["cp_quantiles"][1])
+    assert not r["degenerate_fit"]

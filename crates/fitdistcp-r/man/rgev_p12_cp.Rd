@@ -4,7 +4,7 @@
 \alias{rgev_p12_cp}
 \title{GEV-with-two-predictors CP random deviates (reference \code{rgev_p12_cp}).}
 \usage{
-rgev_p12_cp(n, x, t1, t2, t01, t02, n01, n02, rust = FALSE)
+rgev_p12_cp(n, x, t1, t2, t01 = NA, t02 = NA, n01 = NA, n02 = NA, rust = FALSE)
 }
 \arguments{
 \item{n}{Integer scalar: the number of random deviates or posterior samples

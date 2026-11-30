@@ -156,10 +156,13 @@ pub struct FitResult {
     pub start: Vec<f64>,
     /// `true` when the CP quantile monotonicity guard fired (Phase A, Issue 4).
     ///
-    /// The guard ([`crate::models::numerical::enforce_monotone_quantiles`]) is a
+    /// The guard
+    /// ([`crate::models::numerical::enforce_monotone_quantiles_for_p`]) is a
     /// **deliberate Rust-only divergence** from the reference: it raises any CP
     /// quantile that would decrease in `p` to the running maximum, restoring the
     /// non-decreasing invariant that the DMGS expansion can violate at small `n`.
+    /// It runs along the ascending order of `p`, so `p` may be given in any
+    /// order.
     /// This flag lets callers detect that the returned CP quantiles were clamped
     /// rather than produced directly by the expansion. It is `false` for models
     /// that do not apply the guard (e.g. the analytic closed-form models).
@@ -174,8 +177,12 @@ pub struct FitResult {
     /// caller's-start optimizer result, which may still be degenerate. In that
     /// case the CP quantiles are set to `NaN` (rather than returning huge finite
     /// numbers such as `1e8`/`2e13`) and this flag is set so callers can detect
-    /// the invalid fit. It is `false` for a valid fit and for models that do not
-    /// have a degenerate region.
+    /// the invalid fit.
+    ///
+    /// Issue 18: every other prediction path sets it when a CP quantile or
+    /// density is `NaN` (for the predictor GEVs a constant or collinear
+    /// predictor, for which the posterior is improper), so a failed predictive
+    /// calculation is never returned unflagged. It is `false` for a valid fit.
     ///
     /// # Policy (item B2)
     ///
@@ -201,8 +208,13 @@ pub struct FitResult {
     /// `|xi| >= 1`), and records with fewer than [`MIN_SUPPORTED_N`] non-zero
     /// years are not fitted in practice.
     ///
-    /// It is `false` for every model other than the plain GEV
-    /// ([`predict_gev`]) and for GEV records inside the supported regime.
+    /// It is also `true` when the monotone guard flattened the **whole** CP
+    /// quantile curve of a GEV ([`predict_gev`]) or GPD ([`predict_gpd`]) fit to
+    /// one value (Issue 18): that curve says nothing about the return levels.
+    ///
+    /// When the flag is set the returned levels have no meaning and must not be
+    /// used, however plausible or huge they look. It is `false` for every other
+    /// model and for records inside the supported regime.
     pub unsupported_record: bool,
     /// Empirical Hazen quantiles of the posterior predictive deviates
     /// (`ru_quantiles`). `None` when posterior sampling was not requested.
@@ -639,6 +651,27 @@ fn add_ru_output<M: crate::dmgs::sampling::PosteriorDensity + Clone + Sync>(
     result.ru_nsamples = Some(cfg.nsamples);
 }
 
+/// `true` when a CP quantile or density is `NaN` where the matching ML value is
+/// finite: the predictive calculation failed (for the predictor GEVs typically
+/// a constant or collinear predictor, for which the posterior is improper).
+///
+/// A `NaN` where the ML value is itself not finite is not a failure of the fit:
+/// it is an endpoint query (for example `p = 1` on an unbounded tail, where the
+/// ML quantile is infinite and the DMGS correction is undefined).
+fn cp_output_has_nan(
+    ml_quantiles: &[f64],
+    cp_quantiles: &[f64],
+    ml_pdf: &[f64],
+    cp_pdf: &[f64],
+) -> bool {
+    let failed = |ml: &[f64], cp: &[f64]| {
+        cp.iter()
+            .enumerate()
+            .any(|(i, v)| v.is_nan() && ml.get(i).is_none_or(|m| m.is_finite()))
+    };
+    failed(ml_quantiles, cp_quantiles) || failed(ml_pdf, cp_pdf)
+}
+
 /// Fit a `gev_p1n` model and apply the reference's `revert2ml` guard.
 ///
 /// The reference `qgev_p1n_cp` reverts the CP density/quantiles to ML when the
@@ -654,6 +687,9 @@ pub fn predict_gev_p1n(
         r.cp_pdf = r.ml_pdf.clone();
         r.cp_mean = r.ml_mean;
     }
+    // Issue 18: flag a NaN CP output instead of returning it silently.
+    r.degenerate_fit = r.degenerate_fit
+        || cp_output_has_nan(&r.ml_quantiles, &r.cp_quantiles, &r.ml_pdf, &r.cp_pdf);
     r
 }
 
@@ -674,6 +710,9 @@ pub fn predict_gev_p123(
         r.cp_pdf = r.ml_pdf.clone();
         r.cp_mean = r.ml_mean;
     }
+    // Issue 18: flag a NaN CP output instead of returning it silently.
+    r.degenerate_fit = r.degenerate_fit
+        || cp_output_has_nan(&r.ml_quantiles, &r.cp_quantiles, &r.ml_pdf, &r.cp_pdf);
     r
 }
 
@@ -900,6 +939,10 @@ pub fn predict<
         dmgs_cp_mean
     };
 
+    // Issue 18: a NaN CP output is flagged instead of returned silently (for
+    // the predictor GEVs a constant or collinear predictor).
+    let degenerate_fit = cp_output_has_nan(&ml_quantiles, &cp_quantiles, &ml_pdf, &cp_pdf);
+
     FitResult {
         ml_pdf,
         cp_pdf,
@@ -927,8 +970,7 @@ pub fn predict<
         start: mle.start.clone(),
         // The generic DMGS path does not apply the monotonicity guard.
         cp_monotone_clamped: false,
-        // The generic DMGS path does not detect a degenerate fit.
-        degenerate_fit: false,
+        degenerate_fit,
         // Issue #5: the unsupported-record flag is GEV-only.
         unsupported_record: false,
         ru_quantiles: None,
@@ -1142,7 +1184,7 @@ pub fn predict_gev(
     // ML 1-in-100 return level is huge for both implementations) or fewer than
     // `MIN_SUPPORTED_N` non-zero years. This does **not** change any numeric
     // output; it only lets callers detect the unsupported regime.
-    let unsupported_record = shape >= 1.0 || req.y.len() < MIN_SUPPORTED_N;
+    let mut unsupported_record = shape >= 1.0 || req.y.len() < MIN_SUPPORTED_N;
 
     // Tracks whether the CP-quantile monotonicity guard fired (Phase A, Issue 4).
     let mut cp_monotone_clamped = false;
@@ -1171,14 +1213,18 @@ pub fn predict_gev(
         // Phase A (Issue 4): enforce monotone CP quantiles (non-decreasing in
         // `p`). The DMGS expansion can produce a non-monotone curve at small n
         // (e.g. a negative median or a decreasing 1-in-100 return level). The
-        // direction is taken from `req.p`, so a descending `p` (as in the
-        // reliability simulation) yields a correctly oriented non-increasing
-        // curve. This is a deliberate Rust-only divergence from the reference
-        // (which does not sort); see `enforce_monotone_quantiles_for_p` and
+        // guard runs along the ascending order of `req.p`, so `p` may be given
+        // in any order (descending in the reliability simulation, random in
+        // `rvs`). This is a deliberate Rust-only divergence from the reference
+        // (which does not clamp); see `enforce_monotone_quantiles_for_p` and
         // `tests/golden/TOLERANCE.md`.
         let (cp_q, clamped) =
             crate::models::numerical::enforce_monotone_quantiles_for_p(&cp_q, &req.p);
         cp_monotone_clamped = clamped;
+        // Issue 18: a curve the guard flattened completely is not a usable fit.
+        if clamped && crate::models::numerical::clamped_curve_is_flat(&cp_q, &req.p) {
+            unsupported_record = true;
+        }
 
         (cp_d, cp_q)
     };
@@ -1296,6 +1342,7 @@ pub fn predict_gpd(
     //
     // Tracks whether the CP-quantile monotonicity guard fired (Phase A, Issue 4).
     let mut cp_monotone_clamped = false;
+    let mut unsupported_record = false;
     let (cp_pdf, cp_quantiles) = if revert2ml {
         (ml_pdf.clone(), ml_quantiles.clone())
     } else {
@@ -1304,14 +1351,18 @@ pub fn predict_gpd(
         if cp_q.iter().all(|v| v.is_finite()) && cp_d.iter().all(|v| v.is_finite()) {
             // Phase A (Issue 4): enforce monotone CP quantiles (non-decreasing
             // in `p`). The DMGS expansion can produce a non-monotone curve at
-            // small n. The direction is taken from `req.p`, so a descending `p`
-            // yields a correctly oriented non-increasing curve. This is a
-            // deliberate Rust-only divergence from the reference (which does not
-            // sort); see `enforce_monotone_quantiles_for_p` and
+            // small n. The guard runs along the ascending order of `req.p`, so
+            // `p` may be given in any order. This is a deliberate Rust-only
+            // divergence from the reference (which does not clamp); see
+            // `enforce_monotone_quantiles_for_p` and
             // `tests/golden/TOLERANCE.md`.
             let (cp_q, clamped) =
                 crate::models::numerical::enforce_monotone_quantiles_for_p(&cp_q, &req.p);
             cp_monotone_clamped = clamped;
+            // Issue 18: a curve the guard flattened completely is not a usable
+            // fit.
+            unsupported_record =
+                clamped && crate::models::numerical::clamped_curve_is_flat(&cp_q, &req.p);
             (cp_d, cp_q)
         } else {
             // Non-finite `lddi` (singular/non-finite observed information): the
@@ -1357,8 +1408,8 @@ pub fn predict_gpd(
         // The GPD CP path does not detect a degenerate fit (item C handles the
         // GPD near-−1 regime separately).
         degenerate_fit: false,
-        // Issue #5: the unsupported-record flag is GEV-only.
-        unsupported_record: false,
+        // Only the flat-clamped-curve case (Issue 18) flags a GPD record.
+        unsupported_record,
         ru_quantiles: None,
         ru_pdf: None,
         ru_cdf: None,
@@ -1902,6 +1953,8 @@ pub fn predict_gev_p1(
     let (ml_mean, _cp_mean_dmgs) = integ.cp_mean(&mle.ml_params, &req.y);
     let cp_mean = f64::INFINITY;
 
+    let degenerate_fit = cp_output_has_nan(&ml_quantiles, &cp_quantiles, &ml_pdf, &cp_pdf);
+
     FitResult {
         ml_pdf,
         cp_pdf,
@@ -1927,8 +1980,9 @@ pub fn predict_gev_p1(
         start: mle.start.clone(),
         // The genextreme_p12 CP path does not apply the monotonicity guard.
         cp_monotone_clamped: false,
-        // The genextreme_p12 CP path does not detect a degenerate fit.
-        degenerate_fit: false,
+        // Issue 18: a NaN CP output (e.g. a constant predictor, for which the
+        // posterior is improper) is flagged instead of returned silently.
+        degenerate_fit,
         // Issue #5: the unsupported-record flag is GEV-only.
         unsupported_record: false,
         ru_quantiles: None,
@@ -1998,6 +2052,8 @@ pub fn predict_gev_p12(
     let (ml_mean, _cp_mean_dmgs) = integ.cp_mean(&mle.ml_params, &req.y);
     let cp_mean = f64::INFINITY;
 
+    let degenerate_fit = cp_output_has_nan(&ml_quantiles, &cp_quantiles, &ml_pdf, &cp_pdf);
+
     FitResult {
         ml_pdf,
         cp_pdf,
@@ -2023,8 +2079,9 @@ pub fn predict_gev_p12(
         start: mle.start.clone(),
         // The genextreme_p1 CP path does not apply the monotonicity guard.
         cp_monotone_clamped: false,
-        // The genextreme_p1 CP path does not detect a degenerate fit.
-        degenerate_fit: false,
+        // Issue 18: a NaN CP output (e.g. a constant predictor, for which the
+        // posterior is improper) is flagged instead of returned silently.
+        degenerate_fit,
         // Issue #5: the unsupported-record flag is GEV-only.
         unsupported_record: false,
         ru_quantiles: None,

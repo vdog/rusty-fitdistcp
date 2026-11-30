@@ -4,7 +4,7 @@
 \alias{dnorm_p1_cp}
 \title{Normal-with-predictor CP densities (reference \code{dnorm_p1_cp}).}
 \usage{
-dnorm_p1_cp(x, t, t0, n0, y, rust = FALSE, nrust = 1000)
+dnorm_p1_cp(x, t, t0 = NA, n0 = NA, y = x, rust = FALSE, nrust = 1000)
 }
 \arguments{
 \item{x}{Numeric vector of observations (the data the model is fitted to).}

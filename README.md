@@ -424,8 +424,16 @@ bugs:
   `"Only one of t0 or n0 must be specified"`) instead of silently defaulting
   `t0 = 0`.
 - **Monotonicity guard (Rust-only).** CP quantiles from `predict_gev` /
-  `predict_gpd` are forced non-decreasing; the `cp_monotone_clamped` flag reports
-  whether the guard fired (see `TOLERANCE.md` §7).
+  `predict_gpd` are forced non-decreasing in `p` (given in any order); the
+  `cp_monotone_clamped` flag reports whether the guard fired (see `TOLERANCE.md`
+  §7).
+- **`unsupported_record` levels have no meaning.** The flag is set for a GEV ML
+  shape `>= 1`, for fewer than 8 non-zero points, and when the monotonicity
+  guard flattened the whole CP curve to one value. The numbers returned with it
+  (often astronomically large on records of 9 or fewer points) must not be used.
+- **NaN predictor-GEV output is flagged.** A constant predictor makes the
+  posterior improper; the reference errors, the port returns `NaN` CP output
+  with `degenerate_fit = true`.
 - **WAIC and log scores are not yet wired (Phase R1).** The core computes both
   ([`waic.rs`](crates/fitdistcp-core/src/waic.rs:1),
   [`logscores.rs`](crates/fitdistcp-core/src/logscores.rs:1)) but the bindings

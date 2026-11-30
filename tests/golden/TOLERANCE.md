@@ -395,6 +395,16 @@ sample size is below `MIN_SUPPORTED_N = 8`. It is **advisory only** — it does
 `degenerate_fit` are computed exactly as before). It is surfaced in both
 bindings (Python `unsupported_record`, R `unsupported_record`).
 
+**Issue 18 — flat clamped curves and NaN predictor output.** `predict_gev` and
+`predict_gpd` also set `unsupported_record` when the monotonicity guard raised
+the **whole** CP quantile curve to a single value (seen on 10-point records with
+shape about −0.87 to −0.95, where the reference returns a decreasing curve):
+neither answer is usable. The levels returned with `unsupported_record` have no
+meaning. `predict_gev_p1`, `predict_gev_p12` and the generic `predict` (which
+`predict_gev_p1n`, `predict_gev_p123` and the bindings' `pdf`/`cdf`/`rvs`
+helpers use) set `degenerate_fit` when their CP quantiles or density contain
+`NaN` (a constant predictor; the reference errors there).
+
 ### 3.14c GPD small-`n` near-−1 revert — item C1
 
 | Constant | rtol | atol | Applies to |
@@ -679,6 +689,13 @@ performs a **running-max pass** over a CP quantile vector `q` (ordered by
 increasing probability `p`): every element that would decrease relative to the
 running maximum is raised to that maximum. It returns the monotone vector plus a
 `clamped` flag that is `true` when at least one element was raised.
+
+[`enforce_monotone_quantiles_for_p()`](../crates/fitdistcp-core/src/models/numerical.rs)
+runs that pass along the **ascending order of `p`** and writes each value back
+to its original position, so `p` may be given in any order (ascending,
+descending as in `reltest`, or the random uniforms of an `rvs` call). Issue 18:
+before this the pass ran in input order, so an unsorted `p` returned a running
+maximum instead of the quantiles.
 
 It is applied in the binding-facing CP paths only:
 

@@ -828,3 +828,63 @@ test_that("positional rust and nrust arguments remain compatible", {
   expect_true(all(is.finite(r$ru_quantiles)))
   expect_equal(r$waic1, "waicscores not selected")
 })
+
+
+# Issue 18 ------------------------------------------------------------------
+
+issue18_x <- c(
+  1.42, 0.97, 2.31, 1.18, 1.65, 0.84, 1.07, 3.12, 1.33, 0.92,
+  1.88, 1.25, 1.02, 2.64, 1.51, 0.79, 1.14, 1.96, 1.37, 1.09,
+  2.05, 0.88, 1.59, 1.21, 4.02, 1.46, 0.95, 1.73, 1.29, 1.11
+)
+
+test_that("issue 18: the monotone guard follows the order of p, not of the input", {
+  p <- c(0.99, 0.5, 0.9)
+  ord <- order(p)
+  for (f in list(qgev_cp, qgpd_k1_cp)) {
+    unsorted <- f(issue18_x, p)
+    ascending <- f(issue18_x, p[ord])
+    expect_equal(unsorted$cp_quantiles[ord], ascending$cp_quantiles, tolerance = 1e-12)
+    expect_false(unsorted$cp_monotone_clamped)
+  }
+})
+
+test_that("issue 18: a constant predictor returns flagged NaN CP output", {
+  n <- length(issue18_x)
+  const <- rep(1, n)
+  t1 <- seq_len(n) / n
+  p <- c(0.5, 0.9)
+
+  r <- qgev_p1_cp(issue18_x, const, t0 = 1, p = p)
+  expect_true(all(is.nan(r$cp_quantiles)))
+  expect_true(r$degenerate_fit)
+
+  r <- qgev_p12_cp(issue18_x, t1, const, t01 = 0.5, t02 = 1, p = p)
+  expect_true(all(is.nan(r$cp_quantiles)))
+  expect_true(r$degenerate_fit)
+
+  r <- qgev_p1_cp(issue18_x, t1, t0 = 0.5, p = p)
+  expect_true(all(is.finite(r$cp_quantiles)))
+  expect_false(r$degenerate_fit)
+})
+
+test_that("issue 18: t0/n0 and p default as in the reference for p1/p12 models", {
+  n <- length(issue18_x)
+  t1 <- seq_len(n) / n
+  t2 <- sin(seq_len(n))
+  expect_equal(
+    qgev_p1_cp(issue18_x, t1, t0 = 0.5)$cp_quantiles,
+    qgev_p1_cp(issue18_x, t1, t0 = 0.5, n0 = NA, p = seq(0.1, 0.9, 0.1))$cp_quantiles
+  )
+  expect_equal(
+    qgev_p12_cp(issue18_x, t1, t2, n01 = 3, n02 = 3)$cp_quantiles,
+    qgev_p12_cp(issue18_x, t1, t2, t01 = NA, t02 = NA, n01 = 3, n02 = 3,
+                p = seq(0.1, 0.9, 0.1))$cp_quantiles
+  )
+  expect_length(qnorm_p1_cp(issue18_x, t1, n0 = 2)$cp_quantiles, 9)
+  expect_equal(
+    dgev_p1_cp(issue18_x, t1, t0 = 0.5)$ml_pdf,
+    dgev_p1_cp(issue18_x, t1, t0 = 0.5, n0 = NA, y = issue18_x)$ml_pdf
+  )
+  expect_error(qgev_p1_cp(issue18_x, t1), "Either t0 or n0 must be specified")
+})

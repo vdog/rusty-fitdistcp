@@ -446,44 +446,43 @@ pub fn enforce_monotone_quantiles(q: &[f64]) -> (Vec<f64>, bool) {
     (out, clamped)
 }
 
-/// Enforce that the quantiles `q` are monotone **in the direction implied by the
-/// probability vector `p`**.
+/// Enforce that the quantiles `q` are non-decreasing **in the probabilities
+/// `p`**, whatever order `p` is given in.
 ///
-/// Quantiles are non-decreasing in `p`: if `p` is ascending, `q` must be
-/// non-decreasing; if `p` is descending, `q` must be non-increasing. This wrapper
-/// applies [`enforce_monotone_quantiles`] (a running-max pass) in the correct
-/// direction, so a caller that supplies `p` in either order gets a correctly
-/// oriented monotone curve.
+/// The running-max pass of [`enforce_monotone_quantiles`] is applied along the
+/// ascending order of `p` and the result is written back to each element's
+/// original position. An ascending `p` therefore gives a non-decreasing `q`, a
+/// descending `p` (as in `reltest`, which builds `p = 1 - alpha`) a
+/// non-increasing `q`, and an unsorted `p` (for example the random uniforms an
+/// `rvs` call passes) is clamped only where a quantile is below one that
+/// belongs to a smaller probability. The returned `clamped` flag is `true` when
+/// any element was moved.
 ///
-/// The direction is taken from the first two elements of `p` (a strictly
-/// ascending or descending prefix); ties or a length `< 2` default to ascending.
-/// The returned `clamped` flag is `true` when any element was moved.
-///
-/// # Why direction matters
-///
-/// The reliability simulation (`reltest`) builds `p = 1 - alpha` with `alpha`
-/// ascending, so `p` is **descending** and the quantiles are naturally
-/// non-increasing. A naive running-max pass would collapse that curve to its
-/// first (largest) value. This wrapper reverses the vector, applies the
-/// running-max pass, and reverses back, preserving the correct orientation.
+/// Equal probabilities keep their input order, and a `NaN` probability sorts
+/// last, so it cannot raise a quantile that belongs to a finite probability.
 pub fn enforce_monotone_quantiles_for_p(q: &[f64], p: &[f64]) -> (Vec<f64>, bool) {
     debug_assert_eq!(q.len(), p.len(), "q and p must have equal length");
-    // Determine the direction from the first strictly-ordered pair in `p`.
-    let ascending = p
-        .windows(2)
-        .find(|w| w[0] != w[1])
-        .map(|w| w[0] < w[1])
-        .unwrap_or(true);
-    if ascending {
-        enforce_monotone_quantiles(q)
-    } else {
-        // Descending `p`: reverse, run the running-max pass, reverse back.
-        let mut rev: Vec<f64> = q.iter().rev().copied().collect();
-        let (mut out, clamped) = enforce_monotone_quantiles(&rev);
-        out.reverse();
-        rev.clear();
-        (out, clamped)
+    let mut order: Vec<usize> = (0..q.len()).collect();
+    order.sort_by(|&a, &b| p[a].total_cmp(&p[b]));
+    let sorted: Vec<f64> = order.iter().map(|&i| q[i]).collect();
+    let (sorted, clamped) = enforce_monotone_quantiles(&sorted);
+    let mut out = vec![0.0; q.len()];
+    for (&i, v) in order.iter().zip(sorted) {
+        out[i] = v;
     }
+    (out, clamped)
+}
+
+/// `true` when the monotone guard left a **flat** curve: every quantile is the
+/// same value although `p` holds at least two distinct probabilities.
+///
+/// Such a curve carries no information about the return levels (Issue 18): the
+/// DMGS expansion decreased over the whole requested range and the guard raised
+/// everything to one value. Callers flag it rather than report it as a usable
+/// fit.
+pub fn clamped_curve_is_flat(q: &[f64], p: &[f64]) -> bool {
+    let distinct_p = p.windows(2).any(|w| w[0] != w[1]);
+    distinct_p && q.windows(2).all(|w| w[0] == w[1])
 }
 
 #[cfg(test)]
@@ -721,6 +720,31 @@ mod tests {
         assert!(clamped);
         assert!(out.windows(2).all(|w| w[0] <= w[1]));
         assert_eq!(out, [1.0, 1.5, 1.5, 2.0, 2.0, 2.5]);
+    }
+
+    #[test]
+    fn monotone_guard_for_p_unsorted_is_applied_in_sorted_order() {
+        // Issue 18: a valid curve given with unsorted `p` must not be touched.
+        let p = [0.9, 0.5, 0.99];
+        let q = [2.218, 1.165, 3.702];
+        let (out, clamped) = enforce_monotone_quantiles_for_p(&q, &p);
+        assert_eq!(out, q.to_vec());
+        assert!(!clamped);
+
+        // An inversion is raised to the quantile of the next smaller `p`.
+        let p = [0.99, 0.5, 0.9, 0.1];
+        let q = [3.0, 2.0, 1.5, 1.0];
+        let (out, clamped) = enforce_monotone_quantiles_for_p(&q, &p);
+        assert_eq!(out, vec![3.0, 2.0, 2.0, 1.0]);
+        assert!(clamped);
+    }
+
+    #[test]
+    fn clamped_curve_is_flat_needs_distinct_p() {
+        assert!(clamped_curve_is_flat(&[4.1, 4.1, 4.1], &[0.5, 0.9, 0.99]));
+        assert!(!clamped_curve_is_flat(&[4.1, 4.1, 4.2], &[0.5, 0.9, 0.99]));
+        assert!(!clamped_curve_is_flat(&[4.1, 4.1], &[0.5, 0.5]));
+        assert!(!clamped_curve_is_flat(&[4.1], &[0.5]));
     }
 
     #[test]

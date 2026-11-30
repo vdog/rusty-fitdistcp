@@ -30,10 +30,18 @@ surface.
 - **`degenerate_fit`** is a new logical field in the `q/d/p/r_cp` return lists.
   It is `TRUE` when a GEV fit is degenerate (a spurious `scale -> 0` maximum on
   a very short record); in that case `cp_quantiles` / `cp_pdf` are `NaN` rather
-  than huge finite numbers. It is `FALSE` for all other models/paths.
+  than huge finite numbers. Every other model sets it when its CP quantiles or
+  density are `NaN`, for example a predictor GEV (`gev_p1`, `gev_p12`,
+  `gev_p1n`, `gev_p123`) with a constant predictor. It is `FALSE` otherwise.
 - **`cp_monotone_clamped`** is `TRUE` when the Rust-only monotonicity guard
   raised a CP quantile to keep the curve non-decreasing (see
-  [`tests/golden/TOLERANCE.md`](../../tests/golden/TOLERANCE.md) §7).
+  [`tests/golden/TOLERANCE.md`](../../tests/golden/TOLERANCE.md) §7). The guard
+  follows the ascending order of `p`, so `p` may be given in any order.
+- **`unsupported_record`** is `TRUE` when the record is outside the regime the
+  reference is validated for: a GEV ML shape `>= 1`, fewer than 8 non-zero
+  points, or a CP curve the monotonicity guard flattened to a single value.
+  **The returned levels have no meaning when this flag is set**, however
+  plausible or huge they look; do not use them.
 - **GEV CP quantiles are not clamped** to the ML upper endpoint (the reference
   does not clamp either), and **GPD fits with shape `<= -0.98` revert to the ML
   curve**. See the top-level [`README.md`](../../README.md) "Known differences"
