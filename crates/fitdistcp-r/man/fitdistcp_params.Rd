@@ -22,6 +22,24 @@ the legacy \code{"rust not selected"} placeholder.}
 \item{nrust}{Integer scalar: number of posterior samples used for the \verb{ru_*}
 Monte-Carlo predictive density, CDF, and quantiles.}
 
+\item{boot}{Logical scalar. When \code{TRUE}, a seeded nonparametric bootstrap
+(resample with replacement, refit by maximum likelihood) populates the
+\verb{bs_*} return fields; when \code{FALSE} they keep the \code{"bootstrap not selected"}
+placeholder.}
+
+\item{nboot}{Integer scalar: number of bootstrap resamples.}
+
+\item{pwm}{Logical scalar. When \code{TRUE}, \code{qgev_cp} also returns the
+probability-weighted-moment parameters (\code{pw_params}) and quantiles
+(\code{pw_quantiles}).}
+
+\item{extramodels}{Logical scalar. When \code{TRUE}, the additional prior
+variants are returned: \code{custom_quantiles} for the GEV, and \code{lp_quantiles},
+\code{lp2_quantiles}, \code{dpi_quantiles} for the GPD.}
+
+\item{customprior}{Scalar slope of the log-prior in the shape parameter used
+by the \code{extramodels} outputs \code{custom_quantiles} and \code{dpi_quantiles}.}
+
 \item{t}{Numeric vector of predictor (covariate) values for one-predictor
 models.}
 
@@ -38,8 +56,8 @@ models.}
 \item{n01, n02}{1-based positional indices into \code{t1} and \code{t2} for the
 two-predictor GEV.}
 
-\item{method}{Accepted by \code{tgev_cp} for signature compatibility with the
-reference package.}
+\item{method}{For \code{tgev_cp}: \code{"boot"} returns bootstrap parameter refits;
+any other value returns RUST posterior samples.}
 
 \item{a, b}{Numeric vectors of equal length (Phase 0 smoke-test helpers).}
 

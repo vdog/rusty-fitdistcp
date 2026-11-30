@@ -4,7 +4,14 @@
 \alias{qgamma_cp}
 \title{Gamma CP quantiles (reference \code{qgamma_cp}).}
 \usage{
-qgamma_cp(x, p, rust = FALSE, nrust = 1e+05)
+qgamma_cp(
+  x,
+  p,
+  rust = FALSE,
+  nrust = 1e+05,
+  waicscores = FALSE,
+  logscores = FALSE
+)
 }
 \arguments{
 \item{x}{Numeric vector of observations (the data the model is fitted to).}

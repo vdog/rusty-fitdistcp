@@ -4,7 +4,14 @@
 \alias{qweibull_cp}
 \title{Weibull CP quantiles (reference \code{qweibull_cp}).}
 \usage{
-qweibull_cp(x, p, rust = FALSE, nrust = 1e+05)
+qweibull_cp(
+  x,
+  p,
+  rust = FALSE,
+  nrust = 1e+05,
+  waicscores = FALSE,
+  logscores = FALSE
+)
 }
 \arguments{
 \item{x}{Numeric vector of observations (the data the model is fitted to).}

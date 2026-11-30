@@ -90,6 +90,10 @@ use fitdistcp_core::api::{
     DiagnosticsRequest, FitResult, NormP1Result, PredictionRequest, RuConfig,
 };
 use fitdistcp_core::dmgs::DmgsModel;
+use fitdistcp_core::optional::{
+    bootstrap_predict, gev_custom_quantiles, gev_pwm_params, gpd_extra_models, BootstrapResult,
+    DEFAULT_BOOT_SEED,
+};
 use fitdistcp_core::models::{
     Cauchy, CauchyP1, Derivatives, ExpP1, Exponential, FrechetK1, FrechetP2K1, Gamma, GammaScale,
     GenExtreme, GenExtremeP1, GenExtremeP12, GenExtremeP123, GenExtremeP1N, GenPareto, GevK3,
@@ -502,6 +506,30 @@ fn r_cp_list_norm_p1(r: &NormP1Result, mean_t: f64, cp_method: &str) -> List {
             ru_robj(&r.ru_deviates),
             cp_method.into(),
         ],
+    )
+}
+
+/// Phase R3: read the reference `boot`/`nboot` arguments. `None` when the
+/// bootstrap was not requested.
+fn boot_request(boot: &Robj, nboot: &Robj, default_nboot: f64) -> Result<Option<usize>> {
+    if !logical_flag(boot) {
+        return Ok(None);
+    }
+    Ok(Some(
+        opt_scalar(nboot, "nboot")?.unwrap_or(default_nboot).max(1.0) as usize,
+    ))
+}
+
+/// Phase R3: bootstrap the GEV and summarize it at the points `x` / levels `p`.
+fn gev_bootstrap(y: &[f64], x: &[f64], p: &[f64], nboot: usize) -> BootstrapResult {
+    bootstrap_predict(
+        &GenExtreme,
+        y,
+        &[0.0, 1.0, 0.0],
+        x,
+        p,
+        nboot,
+        DEFAULT_BOOT_SEED,
     )
 }
 
@@ -1029,7 +1057,16 @@ fn qgev_cp(
     logscores: Robj,
     rust: Robj,
     nrust: Robj,
+    pwm: Robj,
+    extramodels: Robj,
+    customprior: Robj,
+    boot: Robj,
+    nboot: Robj,
 ) -> Result<List> {
+    let pwm = logical_flag(&pwm);
+    let extramodels = logical_flag(&extramodels);
+    let customprior = opt_scalar(&customprior, "customprior")?.unwrap_or(0.0);
+    let nboot = boot_request(&boot, &nboot, 1000.0)?;
     let waicscores = logical_flag(&waicscores);
     let logscores = logical_flag(&logscores);
     let diagnostics = diagnostics_request(waicscores, logscores);
@@ -1044,6 +1081,32 @@ fn qgev_cp(
     let shape = r.ml_params.get(2).copied().unwrap_or(0.0);
     let revert2ml = GenExtreme.revert2ml(shape);
     let ml_max = GenExtreme.ml_max(r.ml_params[0], r.ml_params[1], shape);
+    let (pw_params, pw_quantiles): (Robj, Robj) = if pwm {
+        let pw = gev_pwm_params(&req.y);
+        let q = req
+            .p
+            .iter()
+            .map(|&pi| DmgsModel::quantile(&GenExtreme, pi, &pw))
+            .collect();
+        (doubles(pw.to_vec()).into(), doubles(q).into())
+    } else {
+        (PWM_NOT_SELECTED.into(), PWM_NOT_SELECTED.into())
+    };
+    let custom_quantiles: Robj = if extramodels {
+        doubles(gev_custom_quantiles(
+            &r.ml_params,
+            &req.y,
+            &req.p,
+            customprior,
+        ))
+        .into()
+    } else {
+        EXTRAMODELS_NOT_SELECTED.into()
+    };
+    let bs_quantiles: Robj = match nboot {
+        Some(nboot) => doubles(gev_bootstrap(&req.y, &[], &req.p, nboot).bs_quantiles).into(),
+        None => BOOT_NOT_SELECTED.into(),
+    };
     Ok(q_cp_list(
         &r,
         CRHPFLAT_DMGS_CPMETHOD,
@@ -1052,18 +1115,26 @@ fn qgev_cp(
             ("revert2ml", revert2ml.into()),
             ("ml_pdf", doubles(r.ml_pdf.clone()).into()),
             ("cp_pdf", doubles(r.cp_pdf.clone()).into()),
-            ("pw_params", PWM_NOT_SELECTED.into()),
-            ("pw_quantiles", PWM_NOT_SELECTED.into()),
-            ("custom_quantiles", EXTRAMODELS_NOT_SELECTED.into()),
+            ("pw_params", pw_params),
+            ("pw_quantiles", pw_quantiles),
+            ("custom_quantiles", custom_quantiles),
             ("custom_mean", f64::NAN.into()),
-            ("bs_quantiles", BOOT_NOT_SELECTED.into()),
+            ("bs_quantiles", bs_quantiles),
         ],
     ))
 }
 
 /// GEV CP densities (reference `dgev_cp`).
 #[extendr]
-fn dgev_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+fn dgev_cp(
+    x: Robj,
+    y: Robj,
+    rust: Robj,
+    nrust: Robj,
+    boot: Robj,
+    nboot: Robj,
+) -> Result<List> {
+    let nboot = boot_request(&boot, &nboot, 1000.0)?;
     let rust = logical_flag(&rust);
     let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
     let x = real_vec(&x, "x")?;
@@ -1073,19 +1144,31 @@ fn dgev_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
     let r = predict_gev(GenExtreme, &req, &[0.0, 1.0, 0.0], 0.01);
     let shape = r.ml_params.get(2).copied().unwrap_or(0.0);
     let revert2ml = GenExtreme.revert2ml(shape);
+    let bs_pdf: Robj = match nboot {
+        Some(nboot) => doubles(gev_bootstrap(&req.y, &req.x, &[], nboot).bs_pdf).into(),
+        None => BOOT_NOT_SELECTED.into(),
+    };
     Ok(d_cp_list(
         &r,
         CRHPFLAT_DMGS_CPMETHOD,
         vec![
             ("revert2ml", revert2ml.into()),
-            ("bs_pdf", BOOT_NOT_SELECTED.into()),
+            ("bs_pdf", bs_pdf),
         ],
     ))
 }
 
 /// GEV CP CDFs (reference `pgev_cp`).
 #[extendr]
-fn pgev_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+fn pgev_cp(
+    x: Robj,
+    y: Robj,
+    rust: Robj,
+    nrust: Robj,
+    boot: Robj,
+    nboot: Robj,
+) -> Result<List> {
+    let nboot = boot_request(&boot, &nboot, 1000.0)?;
     let rust = logical_flag(&rust);
     let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(1000.0).max(1.0) as usize;
     let x = real_vec(&x, "x")?;
@@ -1097,6 +1180,10 @@ fn pgev_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
     let revert2ml = GenExtreme.revert2ml(shape);
     let ml_cdf = cdf_at(&GenExtreme, &r.ml_params, &y);
     let cp_cdf = cdf_at(&GenExtreme, &r.cp_params, &y);
+    let bs_cdf: Robj = match nboot {
+        Some(nboot) => doubles(gev_bootstrap(&req.y, &req.x, &[], nboot).bs_cdf).into(),
+        None => BOOT_NOT_SELECTED.into(),
+    };
     Ok(p_cp_list(
         &r,
         ml_cdf,
@@ -1104,34 +1191,43 @@ fn pgev_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj) -> Result<List> {
         CRHPFLAT_DMGS_CPMETHOD,
         vec![
             ("revert2ml", revert2ml.into()),
-            ("bs_cdf", BOOT_NOT_SELECTED.into()),
+            ("bs_cdf", bs_cdf),
         ],
     ))
 }
 
 /// GEV CP random deviates (reference `rgev_cp`).
 #[extendr]
-fn rgev_cp(n: Robj, x: Robj, rust: Robj) -> Result<List> {
+fn rgev_cp(n: Robj, x: Robj, rust: Robj, boot: Robj) -> Result<List> {
     let rust = logical_flag(&rust);
+    let boot = logical_flag(&boot);
     let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
     let x = real_vec(&x, "x")?;
     let p: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
     let mut req = make_request(x.clone(), x, p, None, None, None);
     with_ru(&mut req, rust, n);
     let r = predict_gev(GenExtreme, &req, &[0.0, 1.0, 0.0], 0.01);
+    let bs_deviates: Robj = if boot {
+        doubles(gev_bootstrap(&req.y, &[], &[], n).bs_deviates).into()
+    } else {
+        BOOT_NOT_SELECTED.into()
+    };
     Ok(r_cp_list(
         &r,
         CRHPFLAT_DMGS_CPMETHOD,
-        vec![("bs_deviates", BOOT_NOT_SELECTED.into())],
+        vec![("bs_deviates", bs_deviates)],
     ))
 }
 
 /// GEV posterior theta samples (reference `tgev_cp`; RUST — Phase 2).
 #[extendr]
 fn tgev_cp(method: Robj, n: Robj, x: Robj) -> Result<List> {
-    let _ = method;
     let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
     let x = real_vec(&x, "x")?;
+    // Phase R3: `method = "boot"` returns bootstrap refits instead of RUST draws.
+    if method.as_str() == Some("boot") {
+        return Ok(t_cp_list(gev_bootstrap(&x, &[], &[], n).theta_samples));
+    }
     let mut req = make_request(x, Vec::new(), vec![0.5], None, None, None);
     with_ru(&mut req, true, n);
     let r = predict_gev(GenExtreme, &req, &[0.0, 1.0, 0.0], 0.01);
@@ -1539,7 +1635,11 @@ fn qgpd_k1_cp(
     logscores: Robj,
     rust: Robj,
     nrust: Robj,
+    extramodels: Robj,
+    customprior: Robj,
 ) -> Result<List> {
+    let extramodels = logical_flag(&extramodels);
+    let customprior = opt_scalar(&customprior, "customprior")?.unwrap_or(0.0);
     let waicscores = logical_flag(&waicscores);
     let logscores = logical_flag(&logscores);
     let diagnostics = diagnostics_request(waicscores, logscores);
@@ -1556,6 +1656,20 @@ fn qgpd_k1_cp(
     let r = apply_fit_diagnostics(r, &GenPareto, &req, diagnostics);
     let shape = r.ml_params.get(1).copied().unwrap_or(0.0);
     let revert2ml = GenPareto.revert2ml(shape);
+    let (lp_quantiles, lp2_quantiles, dpi_quantiles): (Robj, Robj, Robj) = if extramodels {
+        let extra = gpd_extra_models(&GenPareto, &r.ml_params, &req.y, &req.p, customprior);
+        (
+            doubles(extra.lp_quantiles).into(),
+            doubles(extra.lp2_quantiles).into(),
+            doubles(extra.dpi_quantiles).into(),
+        )
+    } else {
+        (
+            EXTRAMODELS_NOT_SELECTED.into(),
+            EXTRAMODELS_NOT_SELECTED.into(),
+            EXTRAMODELS_NOT_SELECTED.into(),
+        )
+    };
     Ok(q_cp_list(
         &r,
         ADHOC_DMGS_CPMETHOD,
@@ -1564,9 +1678,9 @@ fn qgpd_k1_cp(
             ("ml_pdf", doubles(r.ml_pdf.clone()).into()),
             ("cp_pdf", doubles(r.cp_pdf.clone()).into()),
             ("rh_flat_quantiles", doubles(r.cp_quantiles.clone()).into()),
-            ("lp_quantiles", EXTRAMODELS_NOT_SELECTED.into()),
-            ("lp2_quantiles", EXTRAMODELS_NOT_SELECTED.into()),
-            ("dpi_quantiles", EXTRAMODELS_NOT_SELECTED.into()),
+            ("lp_quantiles", lp_quantiles),
+            ("lp2_quantiles", lp2_quantiles),
+            ("dpi_quantiles", dpi_quantiles),
             ("rh_flat_pdf", doubles(r.cp_pdf.clone()).into()),
             ("rh_flat_mean", f64::NAN.into()),
         ],

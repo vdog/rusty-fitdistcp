@@ -4,7 +4,7 @@
 \alias{rgev_cp}
 \title{GEV CP random deviates (reference \code{rgev_cp}).}
 \usage{
-rgev_cp(n, x, rust = FALSE)
+rgev_cp(n, x, rust = FALSE, boot = FALSE)
 }
 \arguments{
 \item{n}{Integer scalar: the number of random deviates or posterior samples
@@ -15,6 +15,11 @@ to generate.}
 \item{rust}{Logical scalar. When \code{TRUE}, seeded ratio-of-uniforms posterior
 sampling populates the \verb{ru_*} return fields; when \code{FALSE} those fields keep
 the legacy \code{"rust not selected"} placeholder.}
+
+\item{boot}{Logical scalar. When \code{TRUE}, a seeded nonparametric bootstrap
+(resample with replacement, refit by maximum likelihood) populates the
+\verb{bs_*} return fields; when \code{FALSE} they keep the \code{"bootstrap not selected"}
+placeholder.}
 }
 \description{
 GEV CP random deviates (reference \code{rgev_cp}).

@@ -727,7 +727,7 @@ pub trait DmgsModel: Derivatives {
 }
 
 /// Invert a square matrix, returning `None` if it is singular or non-finite.
-fn invert(m: &DMatrix<f64>) -> Option<DMatrix<f64>> {
+pub(crate) fn invert(m: &DMatrix<f64>) -> Option<DMatrix<f64>> {
     if m.iter().any(|v| !v.is_finite()) {
         return None;
     }

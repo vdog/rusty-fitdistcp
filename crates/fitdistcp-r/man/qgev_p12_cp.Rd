@@ -4,7 +4,20 @@
 \alias{qgev_p12_cp}
 \title{GEV-with-two-predictors CP quantiles (reference \code{qgev_p12_cp}).}
 \usage{
-qgev_p12_cp(x, t1, t2, t01, t02, n01, n02, p, rust = FALSE, nrust = 1e+05)
+qgev_p12_cp(
+  x,
+  t1,
+  t2,
+  t01,
+  t02,
+  n01,
+  n02,
+  p,
+  rust = FALSE,
+  nrust = 1e+05,
+  waicscores = FALSE,
+  logscores = FALSE
+)
 }
 \arguments{
 \item{x}{Numeric vector of observations (the data the model is fitted to).}

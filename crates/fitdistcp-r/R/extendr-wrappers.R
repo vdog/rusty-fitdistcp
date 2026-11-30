@@ -90,25 +90,25 @@ tnorm_p1_cp <- function(n, x, t) .Call(wrap__tnorm_p1_cp, n, x, t)
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-qgev_cp <- function(x, p, rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qgev_cp, x, p, waicscores, logscores, rust, nrust)
+qgev_cp <- function(x, p, rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, pwm = FALSE, extramodels = FALSE, customprior = 0, boot = FALSE, nboot = 1000) .Call(wrap__qgev_cp, x, p, waicscores, logscores, rust, nrust, pwm, extramodels, customprior, boot, nboot)
 
 #' GEV CP densities (reference `dgev_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-dgev_cp <- function(x, y, rust = FALSE, nrust = 1000) .Call(wrap__dgev_cp, x, y, rust, nrust)
+dgev_cp <- function(x, y, rust = FALSE, nrust = 1000, boot = FALSE, nboot = 1000) .Call(wrap__dgev_cp, x, y, rust, nrust, boot, nboot)
 
 #' GEV CP CDFs (reference `pgev_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-pgev_cp <- function(x, y, rust = FALSE, nrust = 1000) .Call(wrap__pgev_cp, x, y, rust, nrust)
+pgev_cp <- function(x, y, rust = FALSE, nrust = 1000, boot = FALSE, nboot = 1000) .Call(wrap__pgev_cp, x, y, rust, nrust, boot, nboot)
 
 #' GEV CP random deviates (reference `rgev_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-rgev_cp <- function(n, x, rust = FALSE) .Call(wrap__rgev_cp, n, x, rust)
+rgev_cp <- function(n, x, rust = FALSE, boot = FALSE) .Call(wrap__rgev_cp, n, x, rust, boot)
 
 #' GEV posterior theta samples (reference `tgev_cp`; RUST posterior sampling).
 #' @inheritParams fitdistcp_params
@@ -180,7 +180,7 @@ tgev_p12_cp <- function(n, x, t1, t2) .Call(wrap__tgev_p12_cp, n, x, t1, t2)
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-qgpd_k1_cp <- function(x, p, rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qgpd_k1_cp, x, p, waicscores, logscores, rust, nrust)
+qgpd_k1_cp <- function(x, p, rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, extramodels = FALSE, customprior = 0) .Call(wrap__qgpd_k1_cp, x, p, waicscores, logscores, rust, nrust, extramodels, customprior)
 
 #' GPD CP densities (reference `dgpd_k1_cp`).
 #' @inheritParams fitdistcp_params

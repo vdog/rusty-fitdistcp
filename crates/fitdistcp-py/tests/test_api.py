@@ -911,3 +911,48 @@ def test_gev_p12_constant_scale_predictor_posterior_is_nan_not_fabricated():
         x, t1, t2, t01=1.0, t02=1.0, p=np.array([0.5]), ru=True, ru_nsamples=4
     )
     assert np.all(np.isnan(res["ru_quantiles"]))
+
+
+# --- Phase R3: optional outputs --------------------------------------------
+
+_R3_GEV_X = np.array([
+    9.13, 11.42, 8.77, 10.55, 12.31, 9.88, 7.94, 10.02, 11.77, 9.41,
+    10.93, 8.21, 12.05, 10.66, 9.02, 11.18, 8.55, 10.34, 9.71, 11.90,
+    7.63, 10.81, 9.29, 12.44, 8.98, 10.17, 11.53, 9.60, 10.72, 8.40,
+])
+_R3_GPD_X = np.array([
+    0.42, 1.87, 0.95, 3.21, 0.61, 2.44, 1.13, 0.78, 4.02, 1.55,
+    0.33, 2.91, 1.02, 0.69, 3.77, 1.34, 0.51, 2.18, 0.88, 1.96,
+    0.27, 3.45, 1.21, 0.74, 2.63, 1.08, 0.46, 4.31, 1.72, 0.93,
+])
+_R3_P = np.array([0.1, 0.5, 0.9])
+
+
+def test_r3_genextreme_pwm_and_custom_prior():
+    from rusty_fitdistcp import genextreme
+
+    off = genextreme.ppf(_R3_GEV_X, _R3_P)
+    assert off["pw_params"] == "pwm not selected"
+    assert off["custom_quantiles"] == "extramodels not selected"
+
+    on = genextreme.ppf(_R3_GEV_X, _R3_P, pwm=True, extramodels=True)
+    assert on["pw_params"].shape == (3,)
+    assert np.all(np.isfinite(on["pw_params"])) and on["pw_params"][1] > 0
+    assert np.all(np.diff(on["pw_quantiles"]) > 0)
+    # customprior = 0 is the default CRHP prior, i.e. the CP quantiles.
+    np.testing.assert_allclose(on["custom_quantiles"], on["cp_quantiles"], rtol=1e-12)
+    shifted = genextreme.ppf(_R3_GEV_X, _R3_P, extramodels=True, customprior=2.0)
+    assert not np.allclose(shifted["custom_quantiles"], on["custom_quantiles"])
+
+
+def test_r3_genpareto_extramodels():
+    from rusty_fitdistcp import genpareto
+
+    off = genpareto.ppf(_R3_GPD_X, _R3_P)
+    assert off["lp_quantiles"] == "extramodels not selected"
+    on = genpareto.ppf(_R3_GPD_X, _R3_P, extramodels=True, customprior=0.5)
+    for key in ("lp_quantiles", "lp2_quantiles", "dpi_quantiles"):
+        assert on[key].shape == (3,)
+        assert np.all(np.isfinite(on[key]))
+    assert not np.allclose(on["lp_quantiles"], on["lp2_quantiles"])
+    assert not np.allclose(on["lp2_quantiles"], on["dpi_quantiles"])

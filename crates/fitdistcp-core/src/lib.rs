@@ -15,6 +15,7 @@ pub mod dmgs;
 pub mod logscores;
 pub mod mle;
 pub mod models;
+pub mod optional;
 pub mod reltest;
 pub mod special;
 pub mod utils;

@@ -22,10 +22,10 @@ Enforcement call sites (where the guard actually changes output):
   single-fit validity check)
 - `api.rs:1138` (fit validity / `degenerate_fit` flag); `revert2ml` is read at
   `:1127` (GEV), `:1290` (GPD), `:1886` (GEV-p1), `:1982` (GEV-p12)
-- R binding `crates/fitdistcp-r/src/rust/src/lib.rs:1045+` (29 `revert2ml` occurrences,
+- R binding `crates/fitdistcp-r/src/rust/src/lib.rs:1082+` (29 `revert2ml` occurrences,
   all via the model method)
-- Py binding `crates/fitdistcp-py/src/lib.rs:1662+` (28 occurrences);
-  note `:1850` and `:1883` use raw `shape <= -1.0` instead of the model method.
+- Py binding `crates/fitdistcp-py/src/lib.rs:1676+` (28 occurrences);
+  note `:1870` and `:1903` use raw `shape <= -1.0` instead of the model method.
 
 Diagnostics entry points (R1):
 - `api.rs:84` (`DiagnosticsRequest`), `:230` (`FitResult::with_diagnostics`),
@@ -106,3 +106,9 @@ When a task involves GitHub (issues, pull requests, comments, reviews, branches,
 - The combined R2 golden path is `tools/generate_r2_golden.R`,
   `tests/golden/r2_golden.json`, and `crates/fitdistcp-core/tests/r2_golden.rs`; residual
   tolerance exceptions are documented only in `tests/golden/TOLERANCE.md` §9.
+- R3 optional outputs (bootstrap, GEV PWM, custom-prior / extramodel DMGS variants) live in
+  `crates/fitdistcp-core/src/optional.rs`; bindings call those functions directly and keep the
+  reference placeholder strings when an option is off. Golden path:
+  `tools/generate_r3_golden.R`, `tests/golden/r3_golden.json`,
+  `crates/fitdistcp-core/tests/r3_golden.rs` (`TOLERANCE.md` §10). Status checklist:
+  `plans/remaining-r-port-roadmap.md` §5.4.

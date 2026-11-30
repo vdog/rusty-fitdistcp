@@ -4,7 +4,14 @@
 \alias{qexp_cp}
 \title{Exponential CP quantiles (reference \code{qexp_cp}).}
 \usage{
-qexp_cp(x, p, rust = FALSE, nrust = 1e+05)
+qexp_cp(
+  x,
+  p,
+  rust = FALSE,
+  nrust = 1e+05,
+  waicscores = FALSE,
+  logscores = FALSE
+)
 }
 \arguments{
 \item{x}{Numeric vector of observations (the data the model is fitted to).}
