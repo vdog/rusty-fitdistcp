@@ -1022,3 +1022,10 @@ def test_issue18_constant_predictor_nan_is_flagged_on_every_method():
     assert np.all(np.isnan(r["cp_pdf"])) and r["degenerate_fit"]
     r = model.rvs(5, _I18_X, t)
     assert np.all(np.isnan(r["cp_deviates"])) and r["degenerate_fit"]
+
+
+def test_issue18_endpoint_probability_does_not_flag_a_valid_fit():
+    x = np.random.default_rng(1).gumbel(size=30)
+    r = rusty_fitdistcp.gumbel.ppf(x, p=np.array([0.0, 0.5, 1.0]))
+    assert np.isfinite(r["cp_quantiles"][1])
+    assert not r["degenerate_fit"]

@@ -651,12 +651,25 @@ fn add_ru_output<M: crate::dmgs::sampling::PosteriorDensity + Clone + Sync>(
     result.ru_nsamples = Some(cfg.nsamples);
 }
 
-/// `true` when a CP quantile or density is `NaN`: the predictive calculation
-/// failed (for the predictor GEVs typically a constant or collinear predictor,
-/// for which the posterior is improper). An infinite value is not a failure: it
-/// can be a valid endpoint of an unbounded tail.
-fn cp_output_has_nan(cp_quantiles: &[f64], cp_pdf: &[f64]) -> bool {
-    cp_quantiles.iter().chain(cp_pdf).any(|v| v.is_nan())
+/// `true` when a CP quantile or density is `NaN` where the matching ML value is
+/// finite: the predictive calculation failed (for the predictor GEVs typically
+/// a constant or collinear predictor, for which the posterior is improper).
+///
+/// A `NaN` where the ML value is itself not finite is not a failure of the fit:
+/// it is an endpoint query (for example `p = 1` on an unbounded tail, where the
+/// ML quantile is infinite and the DMGS correction is undefined).
+fn cp_output_has_nan(
+    ml_quantiles: &[f64],
+    cp_quantiles: &[f64],
+    ml_pdf: &[f64],
+    cp_pdf: &[f64],
+) -> bool {
+    let failed = |ml: &[f64], cp: &[f64]| {
+        cp.iter()
+            .enumerate()
+            .any(|(i, v)| v.is_nan() && ml.get(i).is_none_or(|m| m.is_finite()))
+    };
+    failed(ml_quantiles, cp_quantiles) || failed(ml_pdf, cp_pdf)
 }
 
 /// Fit a `gev_p1n` model and apply the reference's `revert2ml` guard.
@@ -675,7 +688,8 @@ pub fn predict_gev_p1n(
         r.cp_mean = r.ml_mean;
     }
     // Issue 18: flag a NaN CP output instead of returning it silently.
-    r.degenerate_fit = r.degenerate_fit || cp_output_has_nan(&r.cp_quantiles, &r.cp_pdf);
+    r.degenerate_fit = r.degenerate_fit
+        || cp_output_has_nan(&r.ml_quantiles, &r.cp_quantiles, &r.ml_pdf, &r.cp_pdf);
     r
 }
 
@@ -697,7 +711,8 @@ pub fn predict_gev_p123(
         r.cp_mean = r.ml_mean;
     }
     // Issue 18: flag a NaN CP output instead of returning it silently.
-    r.degenerate_fit = r.degenerate_fit || cp_output_has_nan(&r.cp_quantiles, &r.cp_pdf);
+    r.degenerate_fit = r.degenerate_fit
+        || cp_output_has_nan(&r.ml_quantiles, &r.cp_quantiles, &r.ml_pdf, &r.cp_pdf);
     r
 }
 
@@ -926,7 +941,7 @@ pub fn predict<
 
     // Issue 18: a NaN CP output is flagged instead of returned silently (for
     // the predictor GEVs a constant or collinear predictor).
-    let degenerate_fit = cp_output_has_nan(&cp_quantiles, &cp_pdf);
+    let degenerate_fit = cp_output_has_nan(&ml_quantiles, &cp_quantiles, &ml_pdf, &cp_pdf);
 
     FitResult {
         ml_pdf,
@@ -1938,7 +1953,7 @@ pub fn predict_gev_p1(
     let (ml_mean, _cp_mean_dmgs) = integ.cp_mean(&mle.ml_params, &req.y);
     let cp_mean = f64::INFINITY;
 
-    let degenerate_fit = cp_output_has_nan(&cp_quantiles, &cp_pdf);
+    let degenerate_fit = cp_output_has_nan(&ml_quantiles, &cp_quantiles, &ml_pdf, &cp_pdf);
 
     FitResult {
         ml_pdf,
@@ -2037,7 +2052,7 @@ pub fn predict_gev_p12(
     let (ml_mean, _cp_mean_dmgs) = integ.cp_mean(&mle.ml_params, &req.y);
     let cp_mean = f64::INFINITY;
 
-    let degenerate_fit = cp_output_has_nan(&cp_quantiles, &cp_pdf);
+    let degenerate_fit = cp_output_has_nan(&ml_quantiles, &cp_quantiles, &ml_pdf, &cp_pdf);
 
     FitResult {
         ml_pdf,
