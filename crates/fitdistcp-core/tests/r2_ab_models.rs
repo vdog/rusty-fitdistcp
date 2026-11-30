@@ -286,8 +286,8 @@ fn dmgs_expansion_runs_for_location_scale_representatives() {
     where
         M: DmgsModel + Derivatives + Clone + Sync,
     {
-        let fit = fit(&model, &y, &model.setics(&y, &[10.0, 2.0]));
-        let cp = DmgsIntegrator::new(model.clone()).cp_pdf(&fit.ml_params, &y, &x);
+        let fit = fit(&model, y, &model.setics(y, &[10.0, 2.0]));
+        let cp = DmgsIntegrator::new(model.clone()).cp_pdf(&fit.ml_params, y, x);
         let ml: Vec<f64> = x.iter().map(|&v| model.pdf(v, &fit.ml_params)).collect();
         for (i, (&cpv, &mlv)) in cp.iter().zip(&ml).enumerate() {
             assert!(cpv.is_finite() && cpv >= 0.0, "{name}[{i}] cp={cpv}");
