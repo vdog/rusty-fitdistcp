@@ -974,6 +974,9 @@ their weights) must match exactly.
 - `frechet_k1` `ml_means` when the fitted tail index is at most 1: the
   reference evaluates `gamma(1 - 1/lambda)` outside its domain and reports a
   finite number; the port reports `Inf`.
+- `pareto_k2` `ml_sds`: the reference reports `Inf` unless the maximised
+  log-likelihood exceeds 1; the port reports `Inf` unless the fitted shape
+  exceeds 2 (where the variance is actually finite).
 - Exponential ML return period: the reference never fills it (stays `0`); the
   port computes it.
 
@@ -985,7 +988,15 @@ expansion and the inverted first-order quantile expansion differ by about 12%.
 
 **Reference conventions reproduced in the driver.** The `pareto_k2` AIC counts
 two parameters, the gamma parameters are reported as `(shape, scale)`, and
-predictor weights are normalised to 90.
+predictor weights are normalised to 90. The `lnorm` CP mean and standard
+deviation are sample values of 100000 deviates, although the CP predictive
+(the exponential of a Student t) has no finite moments. The empirical return
+period assumes sorted input.
+
+**Other deviations.** Weights are computed as `exp(0.5 * (score - max))`,
+which normalises to the reference's `exp(0.5 * (max + score))` without
+underflowing; `ms_predictors_1tail` also shifts data whose minimum is exactly
+zero (the reference shifts only negative minima and then fails).
 
 **Generator note.** `rgev_cp` is called with `method = "none"`: its default
 also draws 100000 ratio-of-uniforms deviates that `ms_flat_2tail` never uses

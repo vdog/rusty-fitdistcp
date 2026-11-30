@@ -55,8 +55,15 @@ result is deterministic.
 
 Deviations from the reference: the maximum likelihood return period of the
 exponential is filled in (the reference leaves it at 0), the QQ panels for
-\code{weibull} and \code{gamma} plot their own CP quantiles, and the calibrating prior
-return period inverts the CP quantile function.
+\code{weibull} and \code{gamma} plot their own CP quantiles, the calibrating prior
+return period inverts the CP quantile function, and the \code{pareto_k2} maximum
+likelihood standard deviation is infinite unless the fitted shape exceeds 2
+(the reference tests the log-likelihood).
+
+As in the reference, the empirical return period treats \code{index} as the rank
+of \code{x[index]}, so \code{x} should be sorted in increasing order, and the \code{lnorm}
+calibrating prior mean and standard deviation are sample values (the
+predictive distribution itself has no finite moments).
 }
 \examples{
 \donttest{

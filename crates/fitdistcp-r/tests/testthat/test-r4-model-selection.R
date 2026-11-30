@@ -74,7 +74,10 @@ test_that("ms_flat_1tail matches the reference", {
     expect_col(r$means_df$cp_means, ref$means_df[[3]], 2e-2, label = "cp_means")
     # Standard deviations are Monte-Carlo; frechet_k1 (5) and invgamma (8)
     # have infinite ML variance for these fits, so their sample values are noise.
-    sd_rows <- c(1:4, 6:7, 9:10)
+    # pareto_k2 (2): finite only for a fitted shape above 2 (the reference
+    # tests the log-likelihood instead).
+    sd_rows <- c(1, 3:4, 6:7, 9:10)
+    expect_identical(is.finite(r$means_df$ml_sds[2]), r$mleparams_df[2, 3] > 2)
     expect_col(r$means_df$ml_sds[sd_rows], ref$means_df[[4]][sd_rows], 5e-2, label = "ml_sds")
     expect_col(r$means_df$cp_sds, ref$means_df[[5]], 1e-1, label = "cp_sds")
 
@@ -138,6 +141,8 @@ test_that("model selection helpers behave as the reference", {
   w <- rusty.fitdistcp:::ms_weights(matrix(c(-10, -12, NA)))
   expect_equal(sum(w, na.rm = TRUE), 100, tolerance = 0.2)
   expect_true(is.na(w[3]))
+  # Very negative scores must not underflow to 0/0.
+  expect_equal(as.vector(rusty.fitdistcp:::ms_weights(c(-2000, -2002))), c(73.1, 26.9))
   # Detrending is the identity at the prediction point.
   x <- c(1.5, 2.5, 4)
   t <- c(0.1, 0.5, 0.9)
@@ -146,4 +151,13 @@ test_that("model selection helpers behave as the reference", {
     expect_equal(a[3], x[3])
   }
   expect_error(with_null_device(ms_flat_1tail(x, plottype = "nope")), "plottype")
+})
+
+test_that("ms_predictors_1tail shifts data with a zero minimum", {
+  set.seed(4)
+  t <- (1:40) / 40
+  x <- rlnorm(40, meanlog = t, sdlog = 0.2)
+  x[7] <- 0
+  r <- suppressMessages(with_null_device(ms_predictors_1tail(x, t)))
+  expect_true(all(is.finite(r$df$maic)))
 })
