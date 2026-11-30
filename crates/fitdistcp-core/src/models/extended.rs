@@ -504,6 +504,12 @@ impl Derivatives for Uniform {
     }
 }
 
+/// Reference `norm_dmgs`, an alternate DMGS implementation of the normal model.
+///
+/// The original R package labels this family “using DMGS (for testing only)”.
+/// It is retained as an experimental reference-parity path rather than the
+/// recommended normal-family API; use [`crate::models::Normal`] for the
+/// first-class normal implementation.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct NormDmgs;
 impl NormDmgs {
@@ -539,6 +545,12 @@ impl Derivatives for NormDmgs {
     }
 }
 
+/// Reference `lnorm_dmgs`, an alternate DMGS implementation of the lognormal model.
+///
+/// The original R package labels this family “using DMGS (for testing only)”.
+/// It is retained as an experimental reference-parity path rather than the
+/// recommended lognormal-family API; use [`crate::models::LogNormal`] for the
+/// first-class lognormal implementation.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct LnormDmgs;
 impl LnormDmgs {

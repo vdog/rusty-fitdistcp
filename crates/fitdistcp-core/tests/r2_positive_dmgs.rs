@@ -292,3 +292,77 @@ fn invgauss_concentrated_cdf_and_quantile_stay_finite() {
         assert!(q.is_finite() && q > 0.0, "quantile({p})={q}");
     }
 }
+
+#[test]
+fn inverse_family_means_and_large_shape_concentration() {
+    let (mean, d1, _) = InvGauss.mean_derivs(&[1.7, 2.5]);
+    close(mean, 1.7, 1e-12, "invgauss mean");
+    assert_eq!(d1[0], 1.0);
+    assert_eq!(d1[1], 0.0);
+
+    // With beta = alpha, the mean is near one and the distribution concentrates
+    // tightly around one as alpha grows.
+    let p = [10_000.0, 10_000.0];
+    let mass = InvGamma.cdf(1.1, &p) - InvGamma.cdf(0.9, &p);
+    assert!(mass > 0.95, "large-shape invgamma central mass {mass}");
+}
+
+#[test]
+fn alternate_dmgs_correction_is_present_at_small_n_and_vanishes_at_large_n() {
+    fn request(y: Vec<f64>) -> PredictionRequest {
+        PredictionRequest {
+            y,
+            x: vec![0.0],
+            p: vec![0.1, 0.5, 0.9],
+            t: None,
+            t0: None,
+            n0: None,
+            means: None,
+            ru: None,
+        }
+    }
+    fn max_rel_cp_ml(r: &fitdistcp_core::api::FitResult) -> f64 {
+        r.cp_quantiles
+            .iter()
+            .zip(&r.ml_quantiles)
+            .map(|(&c, &m)| ((c - m) / m.abs().max(1e-12)).abs())
+            .fold(0.0, f64::max)
+    }
+
+    let y20: Vec<f64> = (0..20)
+        .map(|i| -1.0 + 2.0 * (i as f64 + 0.5) / 20.0)
+        .collect();
+    let r20 = predict(NormDmgs, &request(y20), &[0.0, 1.0]);
+    assert!(max_rel_cp_ml(&r20) > 1e-6, "n=20 norm correction absent");
+
+    let n = 300;
+    let ylarge: Vec<f64> = (0..n)
+        .map(|i| -1.0 + 2.0 * (i as f64 + 0.5) / n as f64)
+        .collect();
+    let rlarge = predict(NormDmgs, &request(ylarge), &[0.0, 1.0]);
+    assert!(
+        max_rel_cp_ml(&rlarge) < max_rel_cp_ml(&r20) / 3.0,
+        "norm correction did not shrink: n20 {} n{} {}",
+        max_rel_cp_ml(&r20),
+        n,
+        max_rel_cp_ml(&rlarge)
+    );
+
+    let ly20: Vec<f64> = (0..20)
+        .map(|i| (-1.0 + 2.0 * (i as f64 + 0.5) / 20.0).exp())
+        .collect();
+    let lr20 = predict(LnormDmgs, &request(ly20), &[0.0, 1.0]);
+    assert!(max_rel_cp_ml(&lr20) > 1e-6, "n=20 lnorm correction absent");
+
+    let ly: Vec<f64> = (0..n)
+        .map(|i| (-1.0 + 2.0 * (i as f64 + 0.5) / n as f64).exp())
+        .collect();
+    let lrlarge = predict(LnormDmgs, &request(ly), &[0.0, 1.0]);
+    assert!(
+        max_rel_cp_ml(&lrlarge) < max_rel_cp_ml(&lr20) / 3.0,
+        "lnorm correction did not shrink: n20 {} n{} {}",
+        max_rel_cp_ml(&lr20),
+        n,
+        max_rel_cp_ml(&lrlarge)
+    );
+}
