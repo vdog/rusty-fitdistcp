@@ -106,6 +106,9 @@ When a task involves GitHub (issues, pull requests, comments, reviews, branches,
 - The combined R2 golden path is `tools/generate_r2_golden.R`,
   `tests/golden/r2_golden.json`, and `crates/fitdistcp-core/tests/r2_golden.rs`; residual
   tolerance exceptions are documented only in `tests/golden/TOLERANCE.md` §9.
+- R5 reliability testing is R-level: `crates/fitdistcp-r/R/reltest.R`, `reltest2.R`,
+  `reltest_plots.R`; fixture `tests/golden/r5_golden.json` (`tools/generate_r5_golden.R`),
+  tests `crates/fitdistcp-r/tests/testthat/test-r5-reltest.R` (`TOLERANCE.md` §11).
 - R3 optional outputs (bootstrap, GEV PWM, custom-prior / extramodel DMGS variants) live in
   `crates/fitdistcp-core/src/optional.rs`; bindings call those functions directly and keep the
   reference placeholder strings when an option is off. Golden path:
