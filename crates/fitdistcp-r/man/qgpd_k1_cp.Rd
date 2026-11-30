@@ -12,7 +12,8 @@ qgpd_k1_cp(
   waicscores = FALSE,
   logscores = FALSE,
   extramodels = FALSE,
-  customprior = 0
+  customprior = 0,
+  means = FALSE
 )
 }
 \arguments{
@@ -34,6 +35,10 @@ variants are returned: \code{custom_quantiles} for the GEV, and \code{lp_quantil
 
 \item{customprior}{Scalar slope of the log-prior in the shape parameter used
 by the \code{extramodels} outputs \code{custom_quantiles} and \code{dpi_quantiles}.}
+
+\item{means}{Logical scalar. When \code{TRUE}, the flat-model quantile functions
+fill \code{ml_mean} and \code{cp_mean} with the maximum likelihood and calibrating
+prior predictive means; when \code{FALSE} both are \code{NaN}.}
 }
 \description{
 GPD CP quantiles (reference \code{qgpd_k1_cp}).

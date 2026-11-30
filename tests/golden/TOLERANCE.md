@@ -996,3 +996,60 @@ Exceptions and deviations:
 - **Reference packages.** The generator attaches `extraDistr` last and takes
   `rinvgamma`/`pinvgamma`/`rinvgauss`/`pinvgauss` from `actuar`, the argument
   names the reference code uses.
+
+## 12. R4 model selection drivers
+
+Harness: [`crates/fitdistcp-r/tests/testthat/test-r4-model-selection.R`](../../crates/fitdistcp-r/tests/testthat/test-r4-model-selection.R);
+generator: [`tools/generate_r4_golden.R`](../../tools/generate_r4_golden.R);
+fixture: [`r4_golden.json`](r4_golden.json). The fixture holds the data frames
+returned by the reference `ms_flat_1tail` (two records, one exercising both
+data shifts), `ms_flat_2tail`, `ms_predictors_1tail` and `ms_predictors_2tail`.
+The drivers are R-only, so the comparison runs in the R test suite.
+
+| Quantity | rtol | atol | Notes |
+|---|---:|---:|---|
+| `maic`, `waic1`, `waic2`, `logscore` | `1e-3` | — | Optimizer / DMGS residual of the underlying families (§3, §9). |
+| Weights (percent, 1 decimal) | — | `0.31` | A score residual can move a rounded weight by a few tenths. |
+| Maximised log-likelihood | `1e-6` | — | |
+| MLE parameters, ML means, return periods | `2e-3` | `2e-4` (two-tail) | Reference `optim` stopping tolerance. |
+| CP means (one-tail) | `2e-2` | — | `lnorm` is a 100000-deviate sample mean; `invgauss` is a DMGS mean on an extreme fit. |
+| Standard deviations | `2e-2` to `1e-1` | — | Monte-Carlo: the reference draws from R's global RNG, the port from its seeded stream. |
+| `invgauss` CP return period | `0.15` | — | See below. |
+
+Non-finite entries (`Inf` means/standard deviations, `NA`/`NaN` log scores and
+their weights) must match exactly.
+
+**Rows not compared, and why.**
+
+- `ml_sds` for `frechet_k1` and `invgamma`: the fitted ML variance is infinite
+  on these records, so both sample values are noise.
+- `frechet_k1` `ml_means` when the fitted tail index is at most 1: the
+  reference evaluates `gamma(1 - 1/lambda)` outside its domain and reports a
+  finite number; the port reports `Inf`.
+- `pareto_k2` `ml_sds`: the reference reports `Inf` unless the maximised
+  log-likelihood exceeds 1; the port reports `Inf` unless the fitted shape
+  exceeds 2 (where the variance is actually finite).
+- Exponential ML return period: the reference never fills it (stays `0`); the
+  port computes it.
+
+**CP return periods.** The port's `p***_cp` wrappers evaluate `cp_cdf` at the
+ML parameters, so `ms_flat_1tail` inverts the CP quantile function instead.
+This agrees with the reference's CP cdf to `2e-3` except for `invgauss` on the
+shifted record (minimum `0.001`), where the reference's first-order cdf
+expansion and the inverted first-order quantile expansion differ by about 12%.
+
+**Reference conventions reproduced in the driver.** The `pareto_k2` AIC counts
+two parameters, the gamma parameters are reported as `(shape, scale)`, and
+predictor weights are normalised to 90. The `lnorm` CP mean and standard
+deviation are sample values of 100000 deviates, although the CP predictive
+(the exponential of a Student t) has no finite moments. The empirical return
+period assumes sorted input.
+
+**Other deviations.** Weights are computed as `exp(0.5 * (score - max))`,
+which normalises to the reference's `exp(0.5 * (max + score))` without
+underflowing; `ms_predictors_1tail` also shifts data whose minimum is exactly
+zero (the reference shifts only negative minima and then fails).
+
+**Generator note.** `rgev_cp` is called with `method = "none"`: its default
+also draws 100000 ratio-of-uniforms deviates that `ms_flat_2tail` never uses
+and that take hours in the reference.

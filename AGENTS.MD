@@ -115,3 +115,7 @@ When a task involves GitHub (issues, pull requests, comments, reviews, branches,
   `tools/generate_r3_golden.R`, `tests/golden/r3_golden.json`,
   `crates/fitdistcp-core/tests/r3_golden.rs` (`TOLERANCE.md` §10). Status checklist:
   `plans/remaining-r-port-roadmap.md` §5.4.
+- R4 model selection drivers (`ms_flat_1tail`, `ms_flat_2tail`, `ms_predictors_1tail`,
+  `ms_predictors_2tail`) are R-only, in `crates/fitdistcp-r/R/model-selection.R`. Golden path:
+  `tools/generate_r4_golden.R`, `tests/golden/r4_golden.json`,
+  `crates/fitdistcp-r/tests/testthat/test-r4-model-selection.R` (`TOLERANCE.md` §12).

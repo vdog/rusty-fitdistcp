@@ -30,7 +30,7 @@ sum_values <- function(values) .Call(wrap__sum_values, values)
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-qnorm_cp <- function(x, p, rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qnorm_cp, x, p, waicscores, logscores, rust, nrust)
+qnorm_cp <- function(x, p, rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, means = FALSE) .Call(wrap__qnorm_cp, x, p, waicscores, logscores, rust, nrust, means)
 
 #' Normal CP densities (reference `dnorm_cp`).
 #' @inheritParams fitdistcp_params
@@ -90,7 +90,7 @@ tnorm_p1_cp <- function(n, x, t) .Call(wrap__tnorm_p1_cp, n, x, t)
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-qgev_cp <- function(x, p, rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, pwm = FALSE, extramodels = FALSE, customprior = 0, boot = FALSE, nboot = 1000) .Call(wrap__qgev_cp, x, p, waicscores, logscores, rust, nrust, pwm, extramodels, customprior, boot, nboot)
+qgev_cp <- function(x, p, rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, pwm = FALSE, extramodels = FALSE, customprior = 0, boot = FALSE, nboot = 1000, means = FALSE) .Call(wrap__qgev_cp, x, p, waicscores, logscores, rust, nrust, pwm, extramodels, customprior, boot, nboot, means)
 
 #' GEV CP densities (reference `dgev_cp`).
 #' @inheritParams fitdistcp_params
@@ -180,7 +180,7 @@ tgev_p12_cp <- function(n, x, t1, t2) .Call(wrap__tgev_p12_cp, n, x, t1, t2)
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-qgpd_k1_cp <- function(x, p, rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, extramodels = FALSE, customprior = 0) .Call(wrap__qgpd_k1_cp, x, p, waicscores, logscores, rust, nrust, extramodels, customprior)
+qgpd_k1_cp <- function(x, p, rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, extramodels = FALSE, customprior = 0, means = FALSE) .Call(wrap__qgpd_k1_cp, x, p, waicscores, logscores, rust, nrust, extramodels, customprior, means)
 
 #' GPD CP densities (reference `dgpd_k1_cp`).
 #' @inheritParams fitdistcp_params
@@ -210,7 +210,7 @@ tgpd_k1_cp <- function(n, x) .Call(wrap__tgpd_k1_cp, n, x)
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-qgumbel_cp <- function(x, p, rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qgumbel_cp, x, p, waicscores, logscores, rust, nrust)
+qgumbel_cp <- function(x, p, rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, means = FALSE) .Call(wrap__qgumbel_cp, x, p, waicscores, logscores, rust, nrust, means)
 
 #' Gumbel CP densities (reference `dgumbel_cp`).
 #' @inheritParams fitdistcp_params
@@ -240,7 +240,7 @@ tgumbel_cp <- function(n, x) .Call(wrap__tgumbel_cp, n, x)
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-qlnorm_cp <- function(x, p, rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qlnorm_cp, x, p, waicscores, logscores, rust, nrust)
+qlnorm_cp <- function(x, p, rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, means = FALSE) .Call(wrap__qlnorm_cp, x, p, waicscores, logscores, rust, nrust, means)
 
 #' Log-normal CP densities (reference `dlnorm_cp`).
 #' @inheritParams fitdistcp_params
@@ -270,7 +270,7 @@ tlnorm_cp <- function(n, x) .Call(wrap__tlnorm_cp, n, x)
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-qweibull_cp <- function(x, p, rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qweibull_cp, x, p, waicscores, logscores, rust, nrust)
+qweibull_cp <- function(x, p, rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, means = FALSE) .Call(wrap__qweibull_cp, x, p, waicscores, logscores, rust, nrust, means)
 
 #' Weibull CP densities (reference `dweibull_cp`).
 #' @inheritParams fitdistcp_params
@@ -300,7 +300,7 @@ tweibull_cp <- function(n, x) .Call(wrap__tweibull_cp, n, x)
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-qgamma_cp <- function(x, p, rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qgamma_cp, x, p, waicscores, logscores, rust, nrust)
+qgamma_cp <- function(x, p, rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, means = FALSE) .Call(wrap__qgamma_cp, x, p, waicscores, logscores, rust, nrust, means)
 
 #' Gamma CP densities (reference `dgamma_cp`).
 #' @inheritParams fitdistcp_params
@@ -330,7 +330,7 @@ tgamma_cp <- function(n, x) .Call(wrap__tgamma_cp, n, x)
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-qexp_cp <- function(x, p, rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qexp_cp, x, p, waicscores, logscores, rust, nrust)
+qexp_cp <- function(x, p, rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, means = FALSE) .Call(wrap__qexp_cp, x, p, waicscores, logscores, rust, nrust, means)
 
 #' Exponential CP densities (reference `dexp_cp`).
 #' @inheritParams fitdistcp_params
@@ -363,7 +363,7 @@ texp_cp <- function(n, x) .Call(wrap__texp_cp, n, x)
 
 #' R2 cauchy quantiles.
 #' @export
-qcauchy_cp <- function(x, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qcauchy_cp, x, p, waicscores, logscores, rust, nrust)
+qcauchy_cp <- function(x, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, means = FALSE) .Call(wrap__qcauchy_cp, x, p, waicscores, logscores, rust, nrust, means)
 #' R2 cauchy densities.
 #' @export
 dcauchy_cp <- function(x, y = x, rust = FALSE, nrust = 1000) .Call(wrap__dcauchy_cp, x, y, rust, nrust)
@@ -379,7 +379,7 @@ tcauchy_cp <- function(n, x) .Call(wrap__tcauchy_cp, n, x)
 
 #' R2 logis quantiles.
 #' @export
-qlogis_cp <- function(x, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qlogis_cp, x, p, waicscores, logscores, rust, nrust)
+qlogis_cp <- function(x, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, means = FALSE) .Call(wrap__qlogis_cp, x, p, waicscores, logscores, rust, nrust, means)
 #' R2 logis densities.
 #' @export
 dlogis_cp <- function(x, y = x, rust = FALSE, nrust = 1000) .Call(wrap__dlogis_cp, x, y, rust, nrust)
@@ -395,7 +395,7 @@ tlogis_cp <- function(n, x) .Call(wrap__tlogis_cp, n, x)
 
 #' R2 frechet_k1 quantiles.
 #' @export
-qfrechet_k1_cp <- function(x, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, kloc = 0) .Call(wrap__qfrechet_k1_cp, x, p, waicscores, logscores, rust, nrust, kloc)
+qfrechet_k1_cp <- function(x, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, kloc = 0, means = FALSE) .Call(wrap__qfrechet_k1_cp, x, p, waicscores, logscores, rust, nrust, kloc, means)
 #' R2 frechet_k1 densities.
 #' @export
 dfrechet_k1_cp <- function(x, y = x, rust = FALSE, nrust = 1000, kloc = 0) .Call(wrap__dfrechet_k1_cp, x, y, rust, nrust, kloc)
@@ -411,7 +411,7 @@ tfrechet_k1_cp <- function(n, x, kloc = 0) .Call(wrap__tfrechet_k1_cp, n, x, klo
 
 #' R2 halfnorm quantiles.
 #' @export
-qhalfnorm_cp <- function(x, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qhalfnorm_cp, x, p, waicscores, logscores, rust, nrust)
+qhalfnorm_cp <- function(x, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, means = FALSE) .Call(wrap__qhalfnorm_cp, x, p, waicscores, logscores, rust, nrust, means)
 #' R2 halfnorm densities.
 #' @export
 dhalfnorm_cp <- function(x, y = x, rust = FALSE, nrust = 1000) .Call(wrap__dhalfnorm_cp, x, y, rust, nrust)
@@ -443,7 +443,7 @@ tunif_cp <- function(n, x) .Call(wrap__tunif_cp, n, x)
 
 #' R2 pareto_k2 quantiles.
 #' @export
-qpareto_k2_cp <- function(x, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, kscale = 1) .Call(wrap__qpareto_k2_cp, x, p, waicscores, logscores, rust, nrust, kscale)
+qpareto_k2_cp <- function(x, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, kscale = 1, means = FALSE) .Call(wrap__qpareto_k2_cp, x, p, waicscores, logscores, rust, nrust, kscale, means)
 #' R2 pareto_k2 densities.
 #' @export
 dpareto_k2_cp <- function(x, y = x, rust = FALSE, nrust = 1000, kscale = 1) .Call(wrap__dpareto_k2_cp, x, y, rust, nrust, kscale)
@@ -459,7 +459,7 @@ tpareto_k2_cp <- function(n, x, kscale = 1) .Call(wrap__tpareto_k2_cp, n, x, ksc
 
 #' R2 gnorm_k3 quantiles.
 #' @export
-qgnorm_k3_cp <- function(x, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, kbeta = 4) .Call(wrap__qgnorm_k3_cp, x, p, waicscores, logscores, rust, nrust, kbeta)
+qgnorm_k3_cp <- function(x, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, kbeta = 4, means = FALSE) .Call(wrap__qgnorm_k3_cp, x, p, waicscores, logscores, rust, nrust, kbeta, means)
 #' R2 gnorm_k3 densities.
 #' @export
 dgnorm_k3_cp <- function(x, y = x, rust = FALSE, nrust = 1000, kbeta = 4) .Call(wrap__dgnorm_k3_cp, x, y, rust, nrust, kbeta)
@@ -475,7 +475,7 @@ tgnorm_k3_cp <- function(n, x, kbeta = 4) .Call(wrap__tgnorm_k3_cp, n, x, kbeta)
 
 #' R2 lst_k3 quantiles.
 #' @export
-qlst_k3_cp <- function(x, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, kdf = 5) .Call(wrap__qlst_k3_cp, x, p, waicscores, logscores, rust, nrust, kdf)
+qlst_k3_cp <- function(x, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, kdf = 5, means = FALSE) .Call(wrap__qlst_k3_cp, x, p, waicscores, logscores, rust, nrust, kdf, means)
 #' R2 lst_k3 densities.
 #' @export
 dlst_k3_cp <- function(x, y = x, rust = FALSE, nrust = 1000, kdf = 5) .Call(wrap__dlst_k3_cp, x, y, rust, nrust, kdf)
@@ -507,7 +507,7 @@ tgev_k3_cp <- function(n, x, kshape = 0) .Call(wrap__tgev_k3_cp, n, x, kshape)
 
 #' R2 invgamma quantiles.
 #' @export
-qinvgamma_cp <- function(x, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qinvgamma_cp, x, p, waicscores, logscores, rust, nrust)
+qinvgamma_cp <- function(x, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, means = FALSE) .Call(wrap__qinvgamma_cp, x, p, waicscores, logscores, rust, nrust, means)
 #' R2 invgamma densities.
 #' @export
 dinvgamma_cp <- function(x, y = x, rust = FALSE, nrust = 1000) .Call(wrap__dinvgamma_cp, x, y, rust, nrust)
@@ -523,7 +523,7 @@ tinvgamma_cp <- function(n, x) .Call(wrap__tinvgamma_cp, n, x)
 
 #' R2 invgauss quantiles.
 #' @export
-qinvgauss_cp <- function(x, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qinvgauss_cp, x, p, waicscores, logscores, rust, nrust)
+qinvgauss_cp <- function(x, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE, means = FALSE) .Call(wrap__qinvgauss_cp, x, p, waicscores, logscores, rust, nrust, means)
 #' R2 invgauss densities.
 #' @export
 dinvgauss_cp <- function(x, y = x, rust = FALSE, nrust = 1000) .Call(wrap__dinvgauss_cp, x, y, rust, nrust)

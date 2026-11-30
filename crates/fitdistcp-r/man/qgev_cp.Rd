@@ -15,7 +15,8 @@ qgev_cp(
   extramodels = FALSE,
   customprior = 0,
   boot = FALSE,
-  nboot = 1000
+  nboot = 1000,
+  means = FALSE
 )
 }
 \arguments{
@@ -48,6 +49,10 @@ by the \code{extramodels} outputs \code{custom_quantiles} and \code{dpi_quantile
 placeholder.}
 
 \item{nboot}{Integer scalar: number of bootstrap resamples.}
+
+\item{means}{Logical scalar. When \code{TRUE}, the flat-model quantile functions
+fill \code{ml_mean} and \code{cp_mean} with the maximum likelihood and calibrating
+prior predictive means; when \code{FALSE} both are \code{NaN}.}
 }
 \description{
 GEV CP quantiles (reference \code{qgev_cp}).

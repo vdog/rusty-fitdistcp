@@ -11,7 +11,8 @@ qpareto_k2_cp(
   nrust = 1e+05,
   waicscores = FALSE,
   logscores = FALSE,
-  kscale = 1
+  kscale = 1,
+  means = FALSE
 )
 }
 \description{

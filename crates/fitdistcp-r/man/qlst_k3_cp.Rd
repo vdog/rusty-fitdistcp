@@ -11,7 +11,8 @@ qlst_k3_cp(
   nrust = 1e+05,
   waicscores = FALSE,
   logscores = FALSE,
-  kdf = 5
+  kdf = 5,
+  means = FALSE
 )
 }
 \description{

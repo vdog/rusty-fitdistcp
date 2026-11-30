@@ -11,7 +11,8 @@ qgnorm_k3_cp(
   nrust = 1e+05,
   waicscores = FALSE,
   logscores = FALSE,
-  kbeta = 4
+  kbeta = 4,
+  means = FALSE
 )
 }
 \description{

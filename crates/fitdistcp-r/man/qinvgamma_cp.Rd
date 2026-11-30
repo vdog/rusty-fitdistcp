@@ -10,7 +10,8 @@ qinvgamma_cp(
   rust = FALSE,
   nrust = 1e+05,
   waicscores = FALSE,
-  logscores = FALSE
+  logscores = FALSE,
+  means = FALSE
 )
 }
 \description{
