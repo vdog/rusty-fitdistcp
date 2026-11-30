@@ -23,6 +23,9 @@
 #'   the legacy `"rust not selected"` placeholder.
 #' @param nrust Integer scalar: number of posterior samples used for the `ru_*`
 #'   Monte-Carlo predictive density, CDF, and quantiles.
+#' @param means Logical scalar. When `TRUE`, the flat-model quantile functions
+#'   fill `ml_mean` and `cp_mean` with the maximum likelihood and calibrating
+#'   prior predictive means; when `FALSE` both are `NaN`.
 #' @param boot Logical scalar. When `TRUE`, a seeded nonparametric bootstrap
 #'   (resample with replacement, refit by maximum likelihood) populates the
 #'   `bs_*` return fields; when `FALSE` they keep the `"bootstrap not selected"`

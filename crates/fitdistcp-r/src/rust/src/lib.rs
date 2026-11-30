@@ -581,6 +581,23 @@ fn ml_value(r: &FitResult) -> f64 {
 /// (see the module-level discrepancy notes). `extra` appends model-specific
 /// fields (e.g. the GEV `ml_max`/`revert2ml`).
 fn q_cp_list(r: &FitResult, cp_method: &str, extra: Vec<(&str, Robj)>) -> List {
+    q_cp_list_means(r, cp_method, extra, false)
+}
+
+/// [`q_cp_list`] with the reference `means` switch (Phase R4): when `means` is
+/// set, `ml_mean`/`cp_mean` carry the core predictive means; otherwise they
+/// stay `NaN`.
+fn q_cp_list_means(
+    r: &FitResult,
+    cp_method: &str,
+    extra: Vec<(&str, Robj)>,
+    means: bool,
+) -> List {
+    let (ml_mean, cp_mean) = if means {
+        (r.ml_mean, r.cp_mean)
+    } else {
+        (f64::NAN, f64::NAN)
+    };
     let mut names = vec![
         "ml_params",
         "ml_value",
@@ -615,8 +632,8 @@ fn q_cp_list(r: &FitResult, cp_method: &str, extra: Vec<(&str, Robj)>) -> List {
         waic_robj(r.waic2),
         logscore_robj(r.ml_oos_logscore),
         logscore_robj(r.cp_oos_logscore),
-        f64::NAN.into(),
-        f64::NAN.into(),
+        ml_mean.into(),
+        cp_mean.into(),
         cp_method.into(),
         r.cp_monotone_clamped.into(),
         r.degenerate_fit.into(),
@@ -874,6 +891,7 @@ fn qnorm_cp(
     logscores: Robj,
     rust: Robj,
     nrust: Robj,
+    means: Robj,
 ) -> Result<List> {
     let waicscores = logical_flag(&waicscores);
     let logscores = logical_flag(&logscores);
@@ -886,7 +904,7 @@ fn qnorm_cp(
     with_ru(&mut req, rust, nrust);
     let r = predict_analytic(AnalyticModel::Norm, &req, &[0.0, 1.0], false);
     let r = apply_fit_diagnostics(r, &Normal, &req, diagnostics);
-    Ok(q_cp_list(&r, ANALYTIC_CPMETHOD, vec![]))
+    Ok(q_cp_list_means(&r, ANALYTIC_CPMETHOD, vec![], logical_flag(&means)))
 }
 
 /// Normal CP densities (reference `dnorm_cp`).
@@ -1095,6 +1113,7 @@ fn qgev_cp(
     customprior: Robj,
     boot: Robj,
     nboot: Robj,
+    means: Robj,
 ) -> Result<List> {
     let pwm = logical_flag(&pwm);
     let extramodels = logical_flag(&extramodels);
@@ -1140,7 +1159,7 @@ fn qgev_cp(
         Some(nboot) => doubles(gev_bootstrap(&req.y, &[], &req.p, nboot).bs_quantiles).into(),
         None => BOOT_NOT_SELECTED.into(),
     };
-    Ok(q_cp_list(
+    Ok(q_cp_list_means(
         &r,
         CRHPFLAT_DMGS_CPMETHOD,
         vec![
@@ -1154,6 +1173,7 @@ fn qgev_cp(
             ("custom_mean", f64::NAN.into()),
             ("bs_quantiles", bs_quantiles),
         ],
+        logical_flag(&means),
     ))
 }
 
@@ -1670,6 +1690,7 @@ fn qgpd_k1_cp(
     nrust: Robj,
     extramodels: Robj,
     customprior: Robj,
+    means: Robj,
 ) -> Result<List> {
     let extramodels = logical_flag(&extramodels);
     let customprior = opt_scalar(&customprior, "customprior")?.unwrap_or(0.0);
@@ -1703,7 +1724,7 @@ fn qgpd_k1_cp(
             EXTRAMODELS_NOT_SELECTED.into(),
         )
     };
-    Ok(q_cp_list(
+    Ok(q_cp_list_means(
         &r,
         ADHOC_DMGS_CPMETHOD,
         vec![
@@ -1717,6 +1738,7 @@ fn qgpd_k1_cp(
             ("rh_flat_pdf", doubles(r.cp_pdf.clone()).into()),
             ("rh_flat_mean", f64::NAN.into()),
         ],
+        logical_flag(&means),
     ))
 }
 
@@ -1786,6 +1808,7 @@ fn qgumbel_cp(
     logscores: Robj,
     rust: Robj,
     nrust: Robj,
+    means: Robj,
 ) -> Result<List> {
     let waicscores = logical_flag(&waicscores);
     let logscores = logical_flag(&logscores);
@@ -1798,7 +1821,7 @@ fn qgumbel_cp(
     with_ru(&mut req, rust, nrust);
     let r = predict(Gumbel, &req, &[0.0, 1.0]);
     let r = apply_fit_diagnostics(r, &Gumbel, &req, diagnostics);
-    Ok(q_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+    Ok(q_cp_list_means(&r, RHP_DMGS_CPMETHOD, vec![], logical_flag(&means)))
 }
 
 /// Gumbel CP densities (reference `dgumbel_cp`).
@@ -1864,6 +1887,7 @@ fn qlnorm_cp(
     logscores: Robj,
     rust: Robj,
     nrust: Robj,
+    means: Robj,
 ) -> Result<List> {
     let waicscores = logical_flag(&waicscores);
     let logscores = logical_flag(&logscores);
@@ -1876,7 +1900,7 @@ fn qlnorm_cp(
     with_ru(&mut req, rust, nrust);
     let r = predict_analytic(AnalyticModel::Lnorm, &req, &[0.0, 1.0], false);
     let r = apply_fit_diagnostics(r, &LogNormal, &req, diagnostics);
-    Ok(q_cp_list(&r, ANALYTIC_CPMETHOD, vec![]))
+    Ok(q_cp_list_means(&r, ANALYTIC_CPMETHOD, vec![], logical_flag(&means)))
 }
 
 /// Log-normal CP densities (reference `dlnorm_cp`).
@@ -1942,6 +1966,7 @@ fn qweibull_cp(
     logscores: Robj,
     rust: Robj,
     nrust: Robj,
+    means: Robj,
 ) -> Result<List> {
     let waicscores = logical_flag(&waicscores);
     let logscores = logical_flag(&logscores);
@@ -1954,7 +1979,7 @@ fn qweibull_cp(
     with_ru(&mut req, rust, nrust);
     let r = predict(Weibull, &req, &[1.0, 1.0]);
     let r = apply_fit_diagnostics(r, &Weibull, &req, diagnostics);
-    Ok(q_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+    Ok(q_cp_list_means(&r, RHP_DMGS_CPMETHOD, vec![], logical_flag(&means)))
 }
 
 /// Weibull CP densities (reference `dweibull_cp`).
@@ -2020,6 +2045,7 @@ fn qgamma_cp(
     logscores: Robj,
     rust: Robj,
     nrust: Robj,
+    means: Robj,
 ) -> Result<List> {
     let waicscores = logical_flag(&waicscores);
     let logscores = logical_flag(&logscores);
@@ -2032,7 +2058,7 @@ fn qgamma_cp(
     with_ru(&mut req, rust, nrust);
     let r = predict_gamma(&req, &[1.0, 1.0]);
     let r = apply_gamma_diagnostics(r, &req, diagnostics);
-    Ok(q_cp_list(&r, ADHOC_DMGS_CPMETHOD, vec![]))
+    Ok(q_cp_list_means(&r, ADHOC_DMGS_CPMETHOD, vec![], logical_flag(&means)))
 }
 
 /// Gamma CP densities (reference `dgamma_cp`).
@@ -2098,6 +2124,7 @@ fn qexp_cp(
     logscores: Robj,
     rust: Robj,
     nrust: Robj,
+    means: Robj,
 ) -> Result<List> {
     let waicscores = logical_flag(&waicscores);
     let logscores = logical_flag(&logscores);
@@ -2110,7 +2137,7 @@ fn qexp_cp(
     with_ru(&mut req, rust, nrust);
     let r = predict_analytic(AnalyticModel::Expon, &req, &[1.0], false);
     let r = apply_fit_diagnostics(r, &Exponential, &req, diagnostics);
-    Ok(q_cp_list(&r, ANALYTIC_CPMETHOD, vec![]))
+    Ok(q_cp_list_means(&r, ANALYTIC_CPMETHOD, vec![], logical_flag(&means)))
 }
 
 /// Exponential CP densities (reference `dexp_cp`).
@@ -2173,7 +2200,7 @@ fn texp_cp(n: Robj, x: Robj) -> Result<List> {
 
 /// `cauchy` CP quantiles.
 #[extendr]
-fn qcauchy_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+fn qcauchy_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj, means: Robj) -> Result<List> {
     let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
     let rust = logical_flag(&rust);
     let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
@@ -2185,7 +2212,7 @@ fn qcauchy_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, n
     let init = model.setics(&req.y, &[]);
     let r = predict(model, &req, &init);
     let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
-    Ok(q_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+    Ok(q_cp_list_means(&r, RHP_DMGS_CPMETHOD, vec![], logical_flag(&means)))
 }
 
 /// `cauchy` CP densities.
@@ -2252,7 +2279,7 @@ fn tcauchy_cp(n: Robj, x: Robj) -> Result<List> {
 
 /// `logis` CP quantiles.
 #[extendr]
-fn qlogis_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+fn qlogis_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj, means: Robj) -> Result<List> {
     let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
     let rust = logical_flag(&rust);
     let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
@@ -2263,8 +2290,10 @@ fn qlogis_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nr
     let model = Logistic;
     let init = model.setics(&req.y, &[]);
     let r = predict(model, &req, &init);
-    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
-    Ok(q_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+    let mut r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    // Reference convention: both means are the fitted location.
+    r.cp_mean = r.ml_mean;
+    Ok(q_cp_list_means(&r, RHP_DMGS_CPMETHOD, vec![], logical_flag(&means)))
 }
 
 /// `logis` CP densities.
@@ -2331,7 +2360,7 @@ fn tlogis_cp(n: Robj, x: Robj) -> Result<List> {
 
 /// `frechet_k1` CP quantiles.
 #[extendr]
-fn qfrechet_k1_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj, kloc: Robj) -> Result<List> {
+fn qfrechet_k1_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj, kloc: Robj, means: Robj) -> Result<List> {
     let kloc = opt_scalar(&kloc, "kloc")?.unwrap_or(0.0);
     let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
     let rust = logical_flag(&rust);
@@ -2343,8 +2372,10 @@ fn qfrechet_k1_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Rob
     let model = FrechetK1::new(kloc);
     let init = model.setics(&req.y, &[]);
     let r = predict(model, &req, &init);
-    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
-    Ok(q_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+    let mut r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    // Reference convention: the CP predictive mean is reported as infinite.
+    r.cp_mean = f64::INFINITY;
+    Ok(q_cp_list_means(&r, RHP_DMGS_CPMETHOD, vec![], logical_flag(&means)))
 }
 
 /// `frechet_k1` CP densities.
@@ -2415,7 +2446,7 @@ fn tfrechet_k1_cp(n: Robj, x: Robj, kloc: Robj) -> Result<List> {
 
 /// `halfnorm` CP quantiles.
 #[extendr]
-fn qhalfnorm_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+fn qhalfnorm_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj, means: Robj) -> Result<List> {
     let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
     let rust = logical_flag(&rust);
     let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
@@ -2427,7 +2458,7 @@ fn qhalfnorm_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj,
     let init = model.setics(&req.y, &[]);
     let r = predict(model, &req, &init);
     let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
-    Ok(q_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+    Ok(q_cp_list_means(&r, RHP_DMGS_CPMETHOD, vec![], logical_flag(&means)))
 }
 
 /// `halfnorm` CP densities.
@@ -2565,7 +2596,7 @@ fn tunif_cp(n: Robj, x: Robj) -> Result<List> {
 
 /// `pareto_k2` CP quantiles.
 #[extendr]
-fn qpareto_k2_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj, kscale: Robj) -> Result<List> {
+fn qpareto_k2_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj, kscale: Robj, means: Robj) -> Result<List> {
     let kscale = opt_scalar(&kscale, "kscale")?.unwrap_or(1.0);
     let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
     let rust = logical_flag(&rust);
@@ -2577,8 +2608,10 @@ fn qpareto_k2_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj
     let model = ParetoK2::new(kscale);
     let init = model.setics(&req.y, &[]);
     let r = predict(model, &req, &init);
-    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
-    Ok(q_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+    let mut r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    // Reference convention: the CP predictive mean is reported as infinite.
+    r.cp_mean = f64::INFINITY;
+    Ok(q_cp_list_means(&r, RHP_DMGS_CPMETHOD, vec![], logical_flag(&means)))
 }
 
 /// `pareto_k2` CP densities.
@@ -2649,7 +2682,7 @@ fn tpareto_k2_cp(n: Robj, x: Robj, kscale: Robj) -> Result<List> {
 
 /// `gnorm_k3` CP quantiles.
 #[extendr]
-fn qgnorm_k3_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj, kbeta: Robj) -> Result<List> {
+fn qgnorm_k3_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj, kbeta: Robj, means: Robj) -> Result<List> {
     let kbeta = opt_scalar(&kbeta, "kbeta")?.unwrap_or(4.0);
     let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
     let rust = logical_flag(&rust);
@@ -2661,8 +2694,10 @@ fn qgnorm_k3_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj,
     let model = GnormK3::new(kbeta);
     let init = model.setics(&req.y, &[]);
     let r = predict(model, &req, &init);
-    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
-    Ok(q_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+    let mut r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    // Reference convention: both means are the fitted location.
+    r.cp_mean = r.ml_mean;
+    Ok(q_cp_list_means(&r, RHP_DMGS_CPMETHOD, vec![], logical_flag(&means)))
 }
 
 /// `gnorm_k3` CP densities.
@@ -2733,7 +2768,7 @@ fn tgnorm_k3_cp(n: Robj, x: Robj, kbeta: Robj) -> Result<List> {
 
 /// `lst_k3` CP quantiles.
 #[extendr]
-fn qlst_k3_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj, kdf: Robj) -> Result<List> {
+fn qlst_k3_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj, kdf: Robj, means: Robj) -> Result<List> {
     let kdf = opt_scalar(&kdf, "kdf")?.unwrap_or(5.0);
     let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
     let rust = logical_flag(&rust);
@@ -2745,8 +2780,10 @@ fn qlst_k3_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, n
     let model = LstK3::new(kdf);
     let init = model.setics(&req.y, &[]);
     let r = predict(model, &req, &init);
-    let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
-    Ok(q_cp_list(&r, RHP_DMGS_CPMETHOD, vec![]))
+    let mut r = apply_fit_diagnostics(r, &model, &req, diagnostics);
+    // Reference convention: both means are the fitted location.
+    r.cp_mean = r.ml_mean;
+    Ok(q_cp_list_means(&r, RHP_DMGS_CPMETHOD, vec![], logical_flag(&means)))
 }
 
 /// `lst_k3` CP densities.
@@ -2901,7 +2938,7 @@ fn tgev_k3_cp(n: Robj, x: Robj, kshape: Robj) -> Result<List> {
 
 /// `invgamma` CP quantiles.
 #[extendr]
-fn qinvgamma_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+fn qinvgamma_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj, means: Robj) -> Result<List> {
     let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
     let rust = logical_flag(&rust);
     let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
@@ -2913,7 +2950,7 @@ fn qinvgamma_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj,
     let init = model.setics(&req.y, &[]);
     let r = predict_invgamma(model, &req, &init);
     let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
-    Ok(q_cp_list(&r, ADHOC_DMGS_CPMETHOD, vec![]))
+    Ok(q_cp_list_means(&r, ADHOC_DMGS_CPMETHOD, vec![], logical_flag(&means)))
 }
 
 /// `invgamma` CP densities.
@@ -2980,7 +3017,7 @@ fn tinvgamma_cp(n: Robj, x: Robj) -> Result<List> {
 
 /// `invgauss` CP quantiles.
 #[extendr]
-fn qinvgauss_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj) -> Result<List> {
+fn qinvgauss_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, nrust: Robj, means: Robj) -> Result<List> {
     let diagnostics = diagnostics_request(logical_flag(&waicscores), logical_flag(&logscores));
     let rust = logical_flag(&rust);
     let nrust = opt_scalar(&nrust, "nrust")?.unwrap_or(100000.0).max(1.0) as usize;
@@ -2992,7 +3029,7 @@ fn qinvgauss_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj,
     let init = model.setics(&req.y, &[]);
     let r = predict_invgauss(model, &req, &init);
     let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
-    Ok(q_cp_list(&r, ADHOC_DMGS_CPMETHOD, vec![]))
+    Ok(q_cp_list_means(&r, ADHOC_DMGS_CPMETHOD, vec![], logical_flag(&means)))
 }
 
 /// `invgauss` CP densities.

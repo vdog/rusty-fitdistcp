@@ -11,7 +11,8 @@ qfrechet_k1_cp(
   nrust = 1e+05,
   waicscores = FALSE,
   logscores = FALSE,
-  kloc = 0
+  kloc = 0,
+  means = FALSE
 )
 }
 \description{

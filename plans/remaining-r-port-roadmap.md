@@ -1,13 +1,13 @@
 # Remaining R Port — Roadmap
 
-Status: **in progress** — R1 done, R2 done (merged in PR #14; two golden exceptions documented as reference-optimizer artifacts in `tests/golden/TOLERANCE.md` §9), R3 done (§5.4), R4–R6 not started.
+Status: **in progress** — R1 done, R2 done (merged in PR #14; two golden exceptions documented as reference-optimizer artifacts in `tests/golden/TOLERANCE.md` §9), R3 done (§5.4), R4 done (§6), R5–R6 not started.
 
 | Phase | State |
 |---|---|
 | R1 — WAIC / log scores | **done** |
 | R2 — 26 missing families | **done** (2 documented golden exceptions) |
 | R3 — optional outputs | **done** (§5.4) |
-| R4 — model selection | not started |
+| R4 — model selection | **done** (§6) |
 | R5 — reliability testing | not started |
 | R6 — extras | not started |
  This document is the single source of truth for the
@@ -363,6 +363,24 @@ core): they are orchestration plus plotting, and keeping them in R preserves the
 reference's return data frames. The weight computation
 (`exp(0.5*(max(score)+score))` normalised to 100) is a small helper.
 
+**Status: done.** The four drivers are in
+`crates/fitdistcp-r/R/model-selection.R`, tested against the reference data
+frames in `tests/golden/r4_golden.json` (`TOLERANCE.md` §11).
+
+- The 17 flat `q***_cp` wrappers the drivers call now take `means = FALSE`;
+  when set, `ml_mean`/`cp_mean` carry the predictive means with the reference
+  conventions (`Inf` CP mean for `pareto_k2`/`frechet_k1`, fitted location
+  for `logis`/`gnorm_k3`/`lst_k3`). Predictor wrappers and `custom_mean` are
+  unchanged (§5.4).
+- Predictor QQ panels detrend the data in the driver, because only `norm_p1`
+  and `gev_p1` return `adjustedx`.
+- CP return periods invert the CP quantile function, because `p***_cp`
+  reports `cp_cdf` at the ML parameters.
+- Deviations from the reference: the exponential ML return period is filled
+  in, the `weibull` and `gamma` QQ panels plot their own CP quantiles (the
+  reference plots a neighbour's), and `ms_flat_2tail` names its third
+  parameter column.
+
 ## 7. Phase R5 — Reliability testing (R only)
 
 R5 is gated on **all of R2**, because the full `reltest` covers all 37 models in
@@ -450,7 +468,7 @@ Update this table as each phase lands.
 | Bootstrap | norm, norm_p12, GEV | done | R3 done | R |
 | PWM | GEV | done | R3 done | R + Python |
 | Custom prior / extramodels | GEV, GPD, norm_p12 | done (quantiles; means follow the `means` deviation) | R3 done | R + Python (GEV, GPD) |
-| Model selection | 4 functions | none | R4 | R only |
+| Model selection | 4 functions | done | R4 done | R only |
 | `reltest` | 37 models | 8 models | R5 | R only |
 | `reltest2` | 3 models | none | R5 | R only |
 | Plots | 3 routines | none | R5 / R6 | R only |

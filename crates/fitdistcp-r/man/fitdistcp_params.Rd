@@ -22,6 +22,10 @@ the legacy \code{"rust not selected"} placeholder.}
 \item{nrust}{Integer scalar: number of posterior samples used for the \verb{ru_*}
 Monte-Carlo predictive density, CDF, and quantiles.}
 
+\item{means}{Logical scalar. When \code{TRUE}, the flat-model quantile functions
+fill \code{ml_mean} and \code{cp_mean} with the maximum likelihood and calibrating
+prior predictive means; when \code{FALSE} both are \code{NaN}.}
+
 \item{boot}{Logical scalar. When \code{TRUE}, a seeded nonparametric bootstrap
 (resample with replacement, refit by maximum likelihood) populates the
 \verb{bs_*} return fields; when \code{FALSE} they keep the \code{"bootstrap not selected"}
