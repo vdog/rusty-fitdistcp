@@ -30,7 +30,8 @@ reltest2_simulate <- function(model = "gev", nx = 50, tt, params) {
     ),
     gpd_k1 = reltest_minmax(
       function() rt_rgpd(nx, p[1], p[2], p[3]),
-      function(xx) qgpd_k1_cp(xx, 0.5)$ml_params[2], -0.45, 0.45
+      # As in the reference, the shape check fits with the true location.
+      function(xx) qgpd_k1_cp(xx - p[1], 0.5)$ml_params[2], -0.45, 0.45
     ),
     gev_p1 = reltest_minmax(
       function() rt_rgev(nx, p[1] + p[2] * tt, p[3], p[4]),
