@@ -64,6 +64,11 @@ pub fn bootstrap<M: Derivatives>(
         .into_iter()
         .map(|index| {
             let by: Vec<f64> = index.into_iter().map(|i| y[i]).collect();
+            // A non-finite observation leaves the optimizer at its start,
+            // which must not be reported as a fit.
+            if by.iter().any(|v| !v.is_finite()) {
+                return vec![f64::NAN; model.n_params()];
+            }
             let params = crate::mle::fit(model, &by, init).ml_params;
             if params.iter().all(|v| v.is_finite()) {
                 params
