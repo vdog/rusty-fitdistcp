@@ -16,7 +16,7 @@
 
 use crate::models::{
     numerical_hessian, numerical_mixed_derivatives, numerical_score, numerical_third_derivatives,
-    Derivatives, Weibull,
+    p1_common, Derivatives, Weibull,
 };
 
 /// Weibull with predictor on log scale.
@@ -41,29 +41,17 @@ impl WeibullP2 {
 
     #[inline]
     pub fn mean_t(&self) -> f64 {
-        if self.t.is_empty() {
-            0.0
-        } else {
-            self.t.iter().sum::<f64>() / self.t.len() as f64
-        }
+        p1_common::mean_t(&self.t)
     }
 
     #[inline]
     pub fn centered(&self, i: usize) -> f64 {
-        if self.t.is_empty() {
-            0.0
-        } else {
-            self.t[i] - self.mean_t()
-        }
+        p1_common::centered(&self.t, i)
     }
 
     #[inline]
     pub fn centered_prediction(&self) -> f64 {
-        if self.t.is_empty() {
-            0.0
-        } else {
-            self.t0 - self.mean_t()
-        }
+        p1_common::centered_prediction(&self.t, self.t0)
     }
 
     #[inline]

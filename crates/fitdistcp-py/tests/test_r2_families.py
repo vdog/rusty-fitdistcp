@@ -68,3 +68,11 @@ def test_r2_posterior_theta_surface():
     out = fd.cauchy.theta(25, YG)
     assert "theta_samples" in out
     assert np.asarray(out["theta_samples"]).shape[1] == 2
+
+
+def test_gev_k3_revert2ml_is_surfaced_and_falls_back_to_ml():
+    out = fd.gev_k3.ppf(YG, [0.1, 0.5, 0.9], kshape=-1.0)
+    assert out["revert2ml"]
+    np.testing.assert_allclose(out["cp_quantiles"], out["ml_quantiles"], rtol=0.0, atol=0.0)
+    out = fd.gev_k3.ppf(YG, [0.5], kshape=0.0)
+    assert not out["revert2ml"]

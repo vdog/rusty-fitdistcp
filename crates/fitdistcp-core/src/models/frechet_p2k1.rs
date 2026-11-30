@@ -15,7 +15,7 @@
 //! prediction point and is centered by the same mean. `n0` is retained as
 //! positional plumbing and does not enter the fit.
 
-use crate::models::{extended, Derivatives};
+use crate::models::{extended, p1_common, Derivatives};
 
 /// Fréchet with predictor on log scale and known location.
 #[derive(Debug, Clone, PartialEq)]
@@ -41,29 +41,17 @@ impl FrechetP2K1 {
 
     #[inline]
     pub fn mean_t(&self) -> f64 {
-        if self.t.is_empty() {
-            0.0
-        } else {
-            self.t.iter().sum::<f64>() / self.t.len() as f64
-        }
+        p1_common::mean_t(&self.t)
     }
 
     #[inline]
     pub fn centered(&self, i: usize) -> f64 {
-        if self.t.is_empty() {
-            0.0
-        } else {
-            self.t[i] - self.mean_t()
-        }
+        p1_common::centered(&self.t, i)
     }
 
     #[inline]
     pub fn centered_prediction(&self) -> f64 {
-        if self.t.is_empty() {
-            0.0
-        } else {
-            self.t0 - self.mean_t()
-        }
+        p1_common::centered_prediction(&self.t, self.t0)
     }
 
     #[inline]

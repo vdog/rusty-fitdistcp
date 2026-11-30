@@ -51,3 +51,12 @@ test_that("R2 predictor density wrappers fit training data and evaluate grid", {
   expect_length(out$cp_pdf, length(grid))
   expect_true(abs(out$ml_params[1] - log(mean(x))) < 0.2)
 })
+
+test_that("gev_k3 revert2ml is surfaced and falls back to ML predictions", {
+  grid <- seq(0, 1, length.out = 20)
+  yg <- seq(8, 12, length.out = 20) + 0.35 * sin(17 * grid) + 0.11 * cos(31 * grid)
+  out <- qgev_k3_cp(yg, c(0.1, 0.5, 0.9), kshape = -1)
+  expect_true(out$revert2ml)
+  expect_equal(out$cp_quantiles, out$ml_quantiles)
+  expect_false(qgev_k3_cp(yg, 0.5, kshape = 0)$revert2ml)
+})

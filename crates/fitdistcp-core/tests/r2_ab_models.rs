@@ -267,6 +267,11 @@ fn mle_smoke_fits_are_finite_and_valid() {
         ff.ml_params.iter().all(|v| *v > 0.0),
         "frechet positive params"
     );
+    let max_score = fr
+        .score(&ff.ml_params, &yf)
+        .iter()
+        .fold(0.0_f64, |m, v| m.max(v.abs()));
+    assert!(max_score < 1e-4, "frechet_k1 max score {max_score}");
 }
 
 #[test]

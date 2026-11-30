@@ -187,6 +187,14 @@ fn posterior_propriety_is_conservative_and_predictor_specific() {
     collinear.t3 = collinear.t1.clone();
     // t1, t2 and t3 enter different parameter equations, so collinearity alone is proper.
     assert!(collinear.posterior_is_proper(&y));
+    let mut near = p123.clone();
+    near.t2 = near
+        .t1
+        .iter()
+        .enumerate()
+        .map(|(i, v)| v + 1e-8 * ((i as f64) + 0.5).sin())
+        .collect();
+    assert!(near.posterior_is_proper(&y));
 }
 
 #[test]

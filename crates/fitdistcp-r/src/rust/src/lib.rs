@@ -2683,7 +2683,7 @@ fn qgev_k3_cp(x: Robj, p: Robj, waicscores: Robj, logscores: Robj, rust: Robj, n
     let init = model.setics(&req.y, &[]);
     let r = predict(model, &req, &init);
     let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
-    Ok(q_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+    Ok(q_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![("revert2ml", model.revert2ml().into())]))
 }
 
 /// `gev_k3` CP densities.
@@ -2699,7 +2699,7 @@ fn dgev_k3_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj, kshape: Robj) -> Result
     let model = GevK3::new(kshape);
     let init = model.setics(&req.y, &[]);
     let r = predict(model, &req, &init);
-    Ok(d_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+    Ok(d_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![("revert2ml", model.revert2ml().into())]))
 }
 
 /// `gev_k3` CP CDFs.
@@ -2717,7 +2717,7 @@ fn pgev_k3_cp(x: Robj, y: Robj, rust: Robj, nrust: Robj, kshape: Robj) -> Result
     let r = predict(model, &req, &init);
     let ml_cdf = cdf_at(&model, &r.ml_params, &y);
     let cp_cdf = cdf_at(&model, &r.cp_params, &y);
-    Ok(p_cp_list(&r, ml_cdf, cp_cdf, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+    Ok(p_cp_list(&r, ml_cdf, cp_cdf, CRHPFLAT_DMGS_CPMETHOD, vec![("revert2ml", model.revert2ml().into())]))
 }
 
 /// `gev_k3` CP random deviates.
@@ -2733,7 +2733,7 @@ fn rgev_k3_cp(n: Robj, x: Robj, rust: Robj, kshape: Robj) -> Result<List> {
     let model = GevK3::new(kshape);
     let init = model.setics(&req.y, &[]);
     let r = predict(model, &req, &init);
-    Ok(r_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![]))
+    Ok(r_cp_list(&r, CRHPFLAT_DMGS_CPMETHOD, vec![("revert2ml", model.revert2ml().into())]))
 }
 
 /// `gev_k3` posterior theta samples.
@@ -2965,6 +2965,8 @@ fn rnorm_dmgs_cp(n: Robj, x: Robj, rust: Robj) -> Result<List> {
     let rust = logical_flag(&rust);
     let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
     let x = real_vec(&x, "x")?;
+    // Deliberate port-wide deviation: return a deterministic stratified grid,
+    // not the reference's random `runif(n)` deviates.
     let p: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
     let mut req = make_request(x.clone(), x, p, None, None, None);
     with_ru(&mut req, rust, n);
@@ -3044,6 +3046,8 @@ fn rlnorm_dmgs_cp(n: Robj, x: Robj, rust: Robj) -> Result<List> {
     let rust = logical_flag(&rust);
     let n = opt_scalar(&n, "n")?.unwrap_or(1.0).max(1.0) as usize;
     let x = real_vec(&x, "x")?;
+    // Deliberate port-wide deviation: return a deterministic stratified grid,
+    // not the reference's random `runif(n)` deviates.
     let p: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
     let mut req = make_request(x.clone(), x, p, None, None, None);
     with_ru(&mut req, rust, n);
@@ -3314,8 +3318,6 @@ fn qlnorm_p1_cp(x: Robj, t: Robj, t0: Robj, n0: Robj, p: Robj, waicscores: Robj,
     with_ru(&mut req, rust, nrust);
     let model = LnormP1::new(t, t0, n0v);
     let mean_t = model.mean_t();
-    let init = model.setics(&req.y, &[]);
-    let _ = init;
     let r = predict_lnorm_p1(&model, &req);
     let r = apply_fit_diagnostics(r, &model, &req, diagnostics);
     let r = decenter_fit(&r, mean_t);

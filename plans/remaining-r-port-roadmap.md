@@ -223,8 +223,10 @@ highest-risk families and come last in R2.
 
 `norm_dmgs`, `lnorm_dmgs`.
 
-These are DMGS versions of models we already have analytically. They matter
-least; implement only if a downstream consumer needs them.
+These are DMGS versions of models we already have analytically. They are
+implemented as experimental reference-parity/testing families because the
+reference `reltest` harness includes them (`002b_reltest_libs.R`); they are not
+the recommended first-class normal/lognormal APIs.
 
 ### R2 acceptance
 

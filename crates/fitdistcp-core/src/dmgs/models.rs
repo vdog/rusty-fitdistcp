@@ -2271,6 +2271,9 @@ impl DmgsModel for Exponential {
 
 // --- R2 group A/B families ---------------------------------------------------
 
+// Explicit restatement of the two-parameter right-Haar scale prior used by
+// the reference `_k*`/location-scale families. It intentionally mirrors the
+// `DmgsModel` default so the reference prior is visible at each impl site.
 macro_rules! rhp_scale2 {
     () => {
         fn log_prior_slope(&self, params: &[f64]) -> Vec<f64> {
@@ -2497,6 +2500,9 @@ impl DmgsModel for GnormK3 {
 }
 
 impl DmgsModel for LstK3 {
+    // Density derivatives intentionally use the shared finite-difference
+    // defaults: the reference's generated analytic expressions are large, while
+    // the golden fixture is already within the documented DMGS tolerance.
     fn pdf(&self, x: f64, params: &[f64]) -> f64 {
         extended::lst_logpdf(x, params[0], params[1], self.kdf).exp()
     }
@@ -2514,6 +2520,8 @@ impl DmgsModel for LstK3 {
 }
 
 impl DmgsModel for GevK3 {
+    // Density derivatives intentionally use the shared finite-difference
+    // defaults, matching the reference's numerical fixed-shape DMGS path.
     fn revert_cp_to_ml(&self, _params: &[f64]) -> bool {
         self.revert2ml()
     }
@@ -2597,20 +2605,11 @@ impl DmgsModel for ParetoP1K2 {
         vec![0.0, 0.0]
     }
 
-    /// Reference `pareto_p1k2_means` computes its ML mean directly from the
-    /// linear predictor `mu = a + b t0` as `mu*kscale/(mu-1)` when `mu > 1`.
-    /// That formula is retained exactly even though it is dimensionally
-    /// inconsistent with the shape parameterization; the reference then sets
-    /// the CP mean to infinity rather than applying a DMGS correction, so the
-    /// correction derivatives are zero here.
-    fn mean_derivs(&self, params: &[f64]) -> (f64, Vec<f64>, Vec<f64>) {
-        let mu = self.linear_prediction(params[0], params[1]);
-        let mean = if mu > 1.0 {
-            mu * self.kscale / (mu - 1.0)
-        } else {
-            f64::INFINITY
-        };
-        (mean, vec![0.0, 0.0], vec![0.0; 4])
+    /// The reference `qpareto_p1k2_cp(..., means=TRUE)` reports infinite ML and
+    /// CP predictive means for this family; it does not use the finite
+    /// conditional-mean expression in the returned predictive mean.
+    fn mean_derivs(&self, _params: &[f64]) -> (f64, Vec<f64>, Vec<f64>) {
+        (f64::INFINITY, vec![0.0, 0.0], vec![0.0; 4])
     }
 }
 
@@ -2689,8 +2688,10 @@ macro_rules! impl_dmgs_location_scale_p1 {
                 let d1 = if $corrected {
                     vec![1.0, t0, $mean_coeff]
                 } else {
-                    // The reference reports the uncorrected predictive location
-                    // as both the ML and CP mean for these families.
+                    // Although `*_means` helpers contain a generic correction,
+                    // the caller blocks in reference `qlogis_p1_cp`,
+                    // `qcauchy_p1_cp`, and `qlst_p1k3_cp` explicitly set
+                    // `rh_mean = ml_mean`; keep the uncorrected location here.
                     vec![0.0, 0.0, 0.0]
                 };
                 (mean, d1, vec![0.0; 9])

@@ -495,3 +495,11 @@ fn constant_predictor_models_reduce_to_nonpredictor_families() {
         "lst quantile",
     );
 }
+
+#[test]
+fn pareto_p1k2_predictive_mean_matches_reference_infinite_mean() {
+    let model = ParetoP1K2::new(vec![1.0, 2.0, 3.0], 2.0, 1.0, 1.0);
+    let (mean, d1, d2) = model.mean_derivs(&[0.2, -0.1]);
+    assert!(mean.is_infinite());
+    assert!(d1.iter().chain(d2.iter()).all(|v| *v == 0.0));
+}

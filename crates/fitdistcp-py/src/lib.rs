@@ -4191,7 +4191,7 @@ fn ppf_gev_k3_ref<'py>(
     ru_nsamples: usize,
     kshape: f64,
 ) -> PyResult<Bound<'py, PyDict>> {
-    ppf_model_ref(
+    let out = ppf_model_ref(
         py,
         x,
         p.as_slice()?.to_vec(),
@@ -4201,8 +4201,10 @@ fn ppf_gev_k3_ref<'py>(
         ru_nsamples,
         || GevK3::new(kshape),
         CRHPFLAT_DMGS_CPMETHOD,
-    )
-    .map(|out| out.3)
+    )?;
+    out.3
+        .set_item("revert2ml", GevK3::new(kshape).revert2ml())?;
+    Ok(out.3)
 }
 #[pyfunction]
 #[pyo3(signature = (x, y=None, ru=false, ru_nsamples=1000, kshape=0.0))]
@@ -4214,7 +4216,7 @@ fn pdf_gev_k3_ref<'py>(
     ru_nsamples: usize,
     kshape: f64,
 ) -> PyResult<Bound<'py, PyDict>> {
-    pdf_model_ref(
+    let out = pdf_model_ref(
         py,
         x,
         y,
@@ -4222,8 +4224,10 @@ fn pdf_gev_k3_ref<'py>(
         ru_nsamples,
         || GevK3::new(kshape),
         CRHPFLAT_DMGS_CPMETHOD,
-    )
-    .map(|out| out.3)
+    )?;
+    out.3
+        .set_item("revert2ml", GevK3::new(kshape).revert2ml())?;
+    Ok(out.3)
 }
 #[pyfunction]
 #[pyo3(signature = (x, y=None, ru=false, ru_nsamples=1000, kshape=0.0))]
@@ -4235,7 +4239,7 @@ fn cdf_gev_k3_ref<'py>(
     ru_nsamples: usize,
     kshape: f64,
 ) -> PyResult<Bound<'py, PyDict>> {
-    cdf_model_ref(
+    let out = cdf_model_ref(
         py,
         x,
         y,
@@ -4243,7 +4247,9 @@ fn cdf_gev_k3_ref<'py>(
         ru_nsamples,
         || GevK3::new(kshape),
         CRHPFLAT_DMGS_CPMETHOD,
-    )
+    )?;
+    out.set_item("revert2ml", GevK3::new(kshape).revert2ml())?;
+    Ok(out)
 }
 #[pyfunction]
 #[pyo3(signature = (n, x, ru=false, mlcp=true, kshape=0.0))]
@@ -4255,7 +4261,7 @@ fn rvs_gev_k3_ref<'py>(
     mlcp: bool,
     kshape: f64,
 ) -> PyResult<Bound<'py, PyDict>> {
-    rvs_model_ref(
+    let out = rvs_model_ref(
         py,
         n,
         x,
@@ -4263,7 +4269,9 @@ fn rvs_gev_k3_ref<'py>(
         mlcp,
         || GevK3::new(kshape),
         CRHPFLAT_DMGS_CPMETHOD,
-    )
+    )?;
+    out.set_item("revert2ml", GevK3::new(kshape).revert2ml())?;
+    Ok(out)
 }
 #[pyfunction]
 #[pyo3(signature = (n, x, kshape=0.0))]
