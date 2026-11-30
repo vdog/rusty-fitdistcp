@@ -479,3 +479,10 @@ fn unsupported_known_parameter_expansions_fall_back_to_ml() {
     assert_eq!(r.cp_pdf, r.ml_pdf);
     assert_eq!(r.cp_mean, r.ml_mean);
 }
+
+#[test]
+fn logscores_honor_cp_to_ml_fallback() {
+    let y: Vec<f64> = (0..12).map(|i| 8.0 + (i as f64 % 5.0) * 0.3).collect();
+    let scores = fitdistcp_core::logscores(GevK3::new(-1.0), &y, &[8.0, 1.0]);
+    assert_eq!(scores.cp_oos_logscore, scores.ml_oos_logscore);
+}

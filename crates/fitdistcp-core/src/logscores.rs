@@ -68,7 +68,11 @@ pub fn logscores<M: DmgsModel + Clone + Sync>(model: M, x: &[f64], init: &[f64])
         let mle = fit(&model, &x1, init);
         let ml_pdf = model.pdf(x[i], &mle.ml_params);
         ml_oos += ml_pdf.max(eps).ln();
-        let cp_pdf = integ.cp_pdf(&mle.ml_params, &x1, &[x[i]])[0];
+        let cp_pdf = if model.revert_cp_to_ml(&mle.ml_params) {
+            ml_pdf
+        } else {
+            integ.cp_pdf(&mle.ml_params, &x1, &[x[i]])[0]
+        };
         cp_oos += cp_pdf.max(eps).ln();
     }
     LogScores {
