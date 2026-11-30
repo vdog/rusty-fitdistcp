@@ -23,6 +23,19 @@
 #'   the legacy `"rust not selected"` placeholder.
 #' @param nrust Integer scalar: number of posterior samples used for the `ru_*`
 #'   Monte-Carlo predictive density, CDF, and quantiles.
+#' @param boot Logical scalar. When `TRUE`, a seeded nonparametric bootstrap
+#'   (resample with replacement, refit by maximum likelihood) populates the
+#'   `bs_*` return fields; when `FALSE` they keep the `"bootstrap not selected"`
+#'   placeholder.
+#' @param nboot Integer scalar: number of bootstrap resamples.
+#' @param pwm Logical scalar. When `TRUE`, `qgev_cp` also returns the
+#'   probability-weighted-moment parameters (`pw_params`) and quantiles
+#'   (`pw_quantiles`).
+#' @param extramodels Logical scalar. When `TRUE`, the additional prior
+#'   variants are returned: `custom_quantiles` for the GEV, and `lp_quantiles`,
+#'   `lp2_quantiles`, `dpi_quantiles` for the GPD.
+#' @param customprior Scalar slope of the log-prior in the shape parameter used
+#'   by the `extramodels` outputs `custom_quantiles` and `dpi_quantiles`.
 #' @param t Numeric vector of predictor (covariate) values for one-predictor
 #'   models.
 #' @param t1,t2 Numeric vectors of predictor values for the two-predictor GEV.
@@ -33,8 +46,9 @@
 #'   (`t0 = t[n0]`), used when `t0` is not supplied.
 #' @param n01,n02 1-based positional indices into `t1` and `t2` for the
 #'   two-predictor GEV.
-#' @param method Accepted by `tgev_cp` for signature compatibility with the
-#'   reference package.
+#' @param method For `tgev_cp`, `tnorm_cp` and `tnorm_p12_cp`: `"boot"` returns
+#'   bootstrap parameter refits;
+#'   any other value returns RUST posterior samples.
 #' @param a,b Numeric vectors of equal length (Phase 0 smoke-test helpers).
 #' @param values Numeric vector (Phase 0 smoke-test helper).
 #'

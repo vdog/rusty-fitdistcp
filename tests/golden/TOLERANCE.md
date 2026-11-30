@@ -915,3 +915,32 @@ remains centered even though the other `gev_p123` accessors decenter it. The R
 and Python quantile wrappers mirror that reference output quirk, and the
 log-likelihood comparison above recenters only the location and log-scale
 intercepts accordingly.
+
+## 10. R3 optional outputs
+
+Harness: [`crates/fitdistcp-core/tests/r3_golden.rs`](../crates/fitdistcp-core/tests/r3_golden.rs);
+generator: [`tools/generate_r3_golden.R`](../../tools/generate_r3_golden.R);
+fixture: [`r3_golden.json`](r3_golden.json).
+
+| Constant | rtol | atol | Applies to |
+|---|---:|---:|---|
+| `DMGS_RTOL` | `1e-6` | `1e-9` | GEV `custom_quantiles`; GPD `lp_quantiles`, `lp2_quantiles`, `dpi_quantiles`; `norm_p12` `lp_quantiles`. |
+| `PWM_RTOL` / `PWM_ATOL` | `5e-4` | `5e-4` | GEV `pw_params`. |
+
+**Rationale.** The DMGS variants are evaluated at the reference's own
+`ml_params`, so the comparison isolates the prior-slope / third-derivative
+substitution from optimizer differences. The GEV and GPD rows use analytic
+derivatives on both sides. `NormalP12` has an analytic score and Hessian but
+no analytic third derivatives (the port falls back to finite differences,
+the reference's are analytic); its `lp_quantiles` zero that tensor, so the
+difference does not enter.
+The PWM shape is the root of `(3^xi - 1)/(2^xi - 1) = (3 w2 - w0)/(2 w1 - w0)`;
+`fExtremes::gevFit` finds it with `uniroot` at its default tolerance
+(`.Machine$double.eps^0.25`, about `1.2e-4`), while the port solves it to
+machine precision, so `pw_params` agree only to that tolerance. `pw_quantiles`
+are checked at `1e-10` by evaluating the port's GEV quantile at the reference
+`pw_params`.
+
+Bootstrap output is not in the fixture: the reference resamples through R's
+global RNG and the port through its explicit seeded stream, so it is covered by
+distributional unit tests in `crates/fitdistcp-core/src/optional.rs`.

@@ -4,7 +4,14 @@
 \alias{qnorm_cp}
 \title{Normal CP quantiles (reference \code{qnorm_cp}).}
 \usage{
-qnorm_cp(x, p, rust = FALSE, nrust = 1e+05)
+qnorm_cp(
+  x,
+  p,
+  rust = FALSE,
+  nrust = 1e+05,
+  waicscores = FALSE,
+  logscores = FALSE
+)
 }
 \arguments{
 \item{x}{Numeric vector of observations (the data the model is fitted to).}

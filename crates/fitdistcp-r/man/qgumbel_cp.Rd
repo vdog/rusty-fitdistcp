@@ -4,7 +4,14 @@
 \alias{qgumbel_cp}
 \title{Gumbel CP quantiles (reference \code{qgumbel_cp}).}
 \usage{
-qgumbel_cp(x, p, rust = FALSE, nrust = 1e+05)
+qgumbel_cp(
+  x,
+  p,
+  rust = FALSE,
+  nrust = 1e+05,
+  waicscores = FALSE,
+  logscores = FALSE
+)
 }
 \arguments{
 \item{x}{Numeric vector of observations (the data the model is fitted to).}

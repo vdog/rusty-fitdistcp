@@ -4,7 +4,17 @@
 \alias{qnorm_p1_cp}
 \title{Normal-with-predictor CP quantiles (reference \code{qnorm_p1_cp}).}
 \usage{
-qnorm_p1_cp(x, t, t0, n0, p, rust = FALSE, nrust = 1e+05)
+qnorm_p1_cp(
+  x,
+  t,
+  t0,
+  n0,
+  p,
+  rust = FALSE,
+  nrust = 1e+05,
+  waicscores = FALSE,
+  logscores = FALSE
+)
 }
 \arguments{
 \item{x}{Numeric vector of observations (the data the model is fitted to).}

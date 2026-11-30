@@ -4,7 +4,16 @@
 \alias{qgpd_k1_cp}
 \title{GPD CP quantiles (reference \code{qgpd_k1_cp}).}
 \usage{
-qgpd_k1_cp(x, p, rust = FALSE, nrust = 1e+05)
+qgpd_k1_cp(
+  x,
+  p,
+  rust = FALSE,
+  nrust = 1e+05,
+  waicscores = FALSE,
+  logscores = FALSE,
+  extramodels = FALSE,
+  customprior = 0
+)
 }
 \arguments{
 \item{x}{Numeric vector of observations (the data the model is fitted to).}
@@ -18,6 +27,13 @@ the legacy \code{"rust not selected"} placeholder.}
 
 \item{nrust}{Integer scalar: number of posterior samples used for the \verb{ru_*}
 Monte-Carlo predictive density, CDF, and quantiles.}
+
+\item{extramodels}{Logical scalar. When \code{TRUE}, the additional prior
+variants are returned: \code{custom_quantiles} for the GEV, and \code{lp_quantiles},
+\code{lp2_quantiles}, \code{dpi_quantiles} for the GPD.}
+
+\item{customprior}{Scalar slope of the log-prior in the shape parameter used
+by the \code{extramodels} outputs \code{custom_quantiles} and \code{dpi_quantiles}.}
 }
 \description{
 GPD CP quantiles (reference \code{qgpd_k1_cp}).

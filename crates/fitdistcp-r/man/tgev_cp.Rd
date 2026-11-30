@@ -7,8 +7,9 @@
 tgev_cp(method, n, x)
 }
 \arguments{
-\item{method}{Accepted by \code{tgev_cp} for signature compatibility with the
-reference package.}
+\item{method}{For \code{tgev_cp}, \code{tnorm_cp} and \code{tnorm_p12_cp}: \code{"boot"} returns
+bootstrap parameter refits;
+any other value returns RUST posterior samples.}
 
 \item{n}{Integer scalar: the number of random deviates or posterior samples
 to generate.}

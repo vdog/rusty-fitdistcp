@@ -94,6 +94,7 @@ use fitdistcp_core::models::{
     LogNormal, LogisP1, Logistic, LstK3, LstP1K3, NormDmgs, Normal, NormalP1, NormalP12, ParetoK2,
     ParetoP1K2, Uniform, Weibull, WeibullP2,
 };
+use fitdistcp_core::optional::{gev_custom_quantiles, gev_pwm_params, gpd_extra_models};
 
 // ---------------------------------------------------------------------------
 // Phase 0 smoke tests (kept intact).
@@ -1614,7 +1615,7 @@ fn rvs_gamma_ref<'py>(
 
 /// Reference `genextreme.ppf`.
 #[pyfunction]
-#[pyo3(signature = (x, p, ics=None, fdalpha=0.01, means=false, waicscores=false, extramodels=false, pdf=false, customprior=0.0, dmgs=true, ru=false, ru_nsamples=100000, logscores=false))]
+#[pyo3(signature = (x, p, ics=None, fdalpha=0.01, means=false, waicscores=false, extramodels=false, pdf=false, customprior=0.0, dmgs=true, ru=false, ru_nsamples=100000, logscores=false, pwm=false))]
 #[allow(clippy::too_many_arguments)]
 fn ppf_genextreme_ref<'py>(
     py: Python<'py>,
@@ -1631,17 +1632,9 @@ fn ppf_genextreme_ref<'py>(
     ru: bool,
     ru_nsamples: usize,
     logscores: bool,
+    pwm: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let _ = (
-        ics,
-        means,
-        extramodels,
-        pdf,
-        customprior,
-        dmgs,
-        ru,
-        ru_nsamples,
-    );
+    let _ = (ics, means, pdf, dmgs, ru, ru_nsamples);
     let x = x.as_slice()?.to_vec();
     let p = p.as_slice()?.to_vec();
     let mut req = make_request(x.clone(), x.clone(), p, None, None, None, None);
@@ -1652,9 +1645,30 @@ fn ppf_genextreme_ref<'py>(
     let shape = r.ml_params.get(2).copied().unwrap_or(0.0);
     let d = ref_ppf_dict(py, &r, GenExtreme, &x, CRHPFLAT_DMGS_CPMETHOD)?;
     // genextreme-specific extras.
-    d.set_item("pw_params", PWM_NOT_SELECTED)?;
-    d.set_item("pw_quantiles", PWM_NOT_SELECTED)?;
-    d.set_item("custom_quantiles", EXTRAMODELS_NOT_SELECTED)?;
+    // Phase R3: PWM and custom-prior outputs.
+    if pwm {
+        let pw = gev_pwm_params(&req.y);
+        let pw_q = req
+            .p
+            .iter()
+            .map(|&pi| DmgsModel::quantile(&GenExtreme, pi, &pw))
+            .collect();
+        put_arr(py, &d, "pw_params", pw.to_vec())?;
+        put_arr(py, &d, "pw_quantiles", pw_q)?;
+    } else {
+        d.set_item("pw_params", PWM_NOT_SELECTED)?;
+        d.set_item("pw_quantiles", PWM_NOT_SELECTED)?;
+    }
+    if extramodels {
+        put_arr(
+            py,
+            &d,
+            "custom_quantiles",
+            gev_custom_quantiles(&r.ml_params, &req.y, &req.p, customprior),
+        )?;
+    } else {
+        d.set_item("custom_quantiles", EXTRAMODELS_NOT_SELECTED)?;
+    }
     d.set_item(
         "ml_max",
         GenExtreme.ml_max(r.ml_params[0], r.ml_params[1], shape),
@@ -1779,11 +1793,9 @@ fn ppf_genpareto_ref<'py>(
         kloc,
         ics,
         fdalpha,
-        customprior,
         minxi,
         maxxi,
         means,
-        extramodels,
         pdf,
         dmgs,
         ru,
@@ -1812,9 +1824,17 @@ fn ppf_genpareto_ref<'py>(
     // a shape approaching -1 from above), so the flag matches the CP output
     // produced by `predict_gpd`.
     d.set_item("revert2ml", GenPareto.revert2ml(shape))?;
-    d.set_item("lp_quantiles", EXTRAMODELS_NOT_SELECTED)?;
-    d.set_item("lp2_quantiles", EXTRAMODELS_NOT_SELECTED)?;
-    d.set_item("dpi_quantiles", EXTRAMODELS_NOT_SELECTED)?;
+    // Phase R3: Laplace / Laplace-with-1/sigma / user-gradient variants.
+    if extramodels {
+        let extra = gpd_extra_models(&GenPareto, &r.ml_params, &req.y, &req.p, customprior);
+        put_arr(py, &d, "lp_quantiles", extra.lp_quantiles)?;
+        put_arr(py, &d, "lp2_quantiles", extra.lp2_quantiles)?;
+        put_arr(py, &d, "dpi_quantiles", extra.dpi_quantiles)?;
+    } else {
+        d.set_item("lp_quantiles", EXTRAMODELS_NOT_SELECTED)?;
+        d.set_item("lp2_quantiles", EXTRAMODELS_NOT_SELECTED)?;
+        d.set_item("dpi_quantiles", EXTRAMODELS_NOT_SELECTED)?;
+    }
     put_arr(py, &d, "ml_pdf", r.ml_pdf.clone())?;
     put_arr(py, &d, "cp_pdf", r.cp_pdf.clone())?;
     Ok(d)

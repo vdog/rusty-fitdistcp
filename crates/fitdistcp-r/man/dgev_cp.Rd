@@ -4,7 +4,7 @@
 \alias{dgev_cp}
 \title{GEV CP densities (reference \code{dgev_cp}).}
 \usage{
-dgev_cp(x, y, rust = FALSE, nrust = 1000)
+dgev_cp(x, y, rust = FALSE, nrust = 1000, boot = FALSE, nboot = 1000)
 }
 \arguments{
 \item{x}{Numeric vector of observations (the data the model is fitted to).}
@@ -18,6 +18,13 @@ the legacy \code{"rust not selected"} placeholder.}
 
 \item{nrust}{Integer scalar: number of posterior samples used for the \verb{ru_*}
 Monte-Carlo predictive density, CDF, and quantiles.}
+
+\item{boot}{Logical scalar. When \code{TRUE}, a seeded nonparametric bootstrap
+(resample with replacement, refit by maximum likelihood) populates the
+\verb{bs_*} return fields; when \code{FALSE} they keep the \code{"bootstrap not selected"}
+placeholder.}
+
+\item{nboot}{Integer scalar: number of bootstrap resamples.}
 }
 \description{
 GEV CP densities (reference \code{dgev_cp}).
