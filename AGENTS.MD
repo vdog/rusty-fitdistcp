@@ -9,28 +9,28 @@ Guard definitions (4, near-identical by design — NOT duplicates to reconcile):
 - `models/genpareto.rs:140`       GenPareto           ((|v2hat|>=1) || (v2hat>30), -0.98 band)
 
 Threshold constants: `models/mod.rs:273` (GPD delta, -0.98), `:303` (GEV delta, -0.96,
-Issue #4), `:311`/`:321` (the two `*_near_minus_one_shape` helpers), `:218`
+Issue #4), `:311`/`:321` (the two `*_near_minus_one_shape` helpers), `:219`
 (`GEV_SCALE_FLOOR_REL`), `:229` (`GEV_LOCATION_RUNAWAY_REL`).
 
 valid_params / valid_params_for:
-- trait defaults `models/mod.rs:498`, `:515` (the latter delegates to the former)
+- trait defaults `models/mod.rs:530`, `:547` (the latter delegates to the former)
 - GEV `genextreme.rs:556`, `:586`   P1 `genextreme_p1.rs:246`, `:263`
 - P12 `genextreme_p12.rs:352`, `:370`   GPD `genpareto.rs:200`
 
 Enforcement call sites (where the guard actually changes output):
 - `mle/mod.rs:277` filters candidates through `valid_params_for` (`:86` is the
   single-fit validity check)
-- `api.rs:822` (fit validity / `degenerate_fit` flag); `revert2ml` is read at
-  `:811` (GEV), `:974` (GPD), `:1474` (GEV-p1), `:1570` (GEV-p12)
-- R binding `crates/fitdistcp-r/src/rust/src/lib.rs:982+` (25 `revert2ml` occurrences,
+- `api.rs:1138` (fit validity / `degenerate_fit` flag); `revert2ml` is read at
+  `:1127` (GEV), `:1290` (GPD), `:1886` (GEV-p1), `:1982` (GEV-p12)
+- R binding `crates/fitdistcp-r/src/rust/src/lib.rs:1045+` (29 `revert2ml` occurrences,
   all via the model method)
-- Py binding `crates/fitdistcp-py/src/lib.rs:1480+` (24 occurrences);
-  note `:1668` and `:1701` use raw `shape <= -1.0` instead of the model method.
+- Py binding `crates/fitdistcp-py/src/lib.rs:1662+` (28 occurrences);
+  note `:1850` and `:1883` use raw `shape <= -1.0` instead of the model method.
 
 Diagnostics entry points (R1):
 - `api.rs:84` (`DiagnosticsRequest`), `:230` (`FitResult::with_diagnostics`),
   `:258` (`with_diagnostics_at_params` for gamma's scale parameterization),
-  `:1212` (`NormP1Result::with_diagnostics`)
+  `:1528` (`NormP1Result::with_diagnostics`)
 - model hooks: `logscores.rs` (`DiagnosticsLogScores`) and `waic.rs`
   (`DiagnosticsWaic`); predictor models use observation-wise density evaluation.
 
