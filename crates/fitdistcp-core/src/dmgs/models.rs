@@ -832,6 +832,10 @@ impl DmgsModel for GenExtremeP1 {
 // --- gev_p1n ----------------------------------------------------------------
 
 impl DmgsModel for GenExtremeP1N {
+    fn revert_cp_to_ml(&self, params: &[f64]) -> bool {
+        self.revert2ml(params[self.shape_index()])
+    }
+
     fn pdf(&self, x: f64, params: &[f64]) -> f64 {
         self.logpdf_at(
             x,
@@ -910,6 +914,10 @@ impl DmgsModel for GenExtremeP1N {
 // --- gev_p123 ---------------------------------------------------------------
 
 impl DmgsModel for GenExtremeP123 {
+    fn revert_cp_to_ml(&self, params: &[f64]) -> bool {
+        self.revert2ml(params[4], params[5])
+    }
+
     fn pdf(&self, x: f64, params: &[f64]) -> f64 {
         GenExtremeP123::pdf_at(
             x,

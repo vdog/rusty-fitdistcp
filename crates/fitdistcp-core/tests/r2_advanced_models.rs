@@ -346,3 +346,11 @@ fn norm_p12_with_constant_scale_predictor_reduces_to_norm_p1() {
         "norm_p12 reduction quantile",
     );
 }
+
+#[test]
+fn gev_p123_revert_handles_missing_shape_predictor() {
+    let model = GenExtremeP123::without_predictor();
+    assert!(model.revert2ml(-1.0, 0.0));
+    assert!(model.revert2ml(-0.99, 0.0));
+    assert!(!model.revert2ml(-0.5, 0.0));
+}

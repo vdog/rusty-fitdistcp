@@ -210,6 +210,9 @@ impl GenExtremeP123 {
     /// has magnitude at least one, with the same Rust near-−1 widening used by
     /// the other GEV families.
     pub fn revert2ml(&self, a3: f64, b3: f64) -> bool {
+        if self.t3.is_empty() {
+            return a3.abs() >= 1.0 || crate::models::gev_near_minus_one_shape(a3);
+        }
         (0..self.t3.len()).any(|i| {
             let xi = self.shape(a3, b3, i);
             xi.abs() >= 1.0 || crate::models::gev_near_minus_one_shape(xi)
