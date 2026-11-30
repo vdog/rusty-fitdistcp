@@ -187,6 +187,9 @@ impl GenExtremeP1N {
         let slopes = a
             .cholesky()
             .map(|ch| ch.solve(&b).as_slice().to_vec())
+            // Rank-deficient designs fall back to zero slopes. This is only a
+            // starting-value heuristic; `predictor_design_full_rank` is the
+            // identifiability guard.
             .unwrap_or_else(|| vec![0.0; nt]);
         let fitted: Vec<f64> = (0..y.len())
             .map(|i| {
@@ -289,7 +292,10 @@ impl Derivatives for GenExtremeP1N {
     }
 
     fn valid_params_for(&self, params: &[f64], y: &[f64]) -> bool {
-        if !self.valid_params(params) {
+        // See `GEV_SHAPE_ARTIFACT_FLOOR`: reject endpoint-likelihood artifacts.
+        if !self.valid_params(params)
+            || self.shape(params) < crate::models::genextreme::GEV_SHAPE_ARTIFACT_FLOOR
+        {
             return false;
         }
         crate::models::gev_scale_and_location_ok(

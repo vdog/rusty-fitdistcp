@@ -1,6 +1,9 @@
 use fitdistcp_core::dmgs::sampling::PosteriorDensity;
 use fitdistcp_core::dmgs::DmgsModel;
-use fitdistcp_core::models::{GenExtremeP123, GenExtremeP1N, NormalP12};
+use fitdistcp_core::mle::fit;
+use fitdistcp_core::models::{
+    Derivatives, GenExtreme, GenExtremeP1, GenExtremeP123, GenExtremeP1N, NormalP12,
+};
 
 fn assert_close(actual: f64, expected: f64, tol: f64, what: &str) {
     let tol = tol + tol * expected.abs();
@@ -179,6 +182,11 @@ fn posterior_propriety_is_conservative_and_predictor_specific() {
     let mut flat_t3 = p123.clone();
     flat_t3.t3 = vec![0.0; y.len()];
     assert!(!flat_t3.posterior_is_proper(&y));
+    let mut collinear = p123.clone();
+    collinear.t2 = collinear.t1.clone();
+    collinear.t3 = collinear.t1.clone();
+    // t1, t2 and t3 enter different parameter equations, so collinearity alone is proper.
+    assert!(collinear.posterior_is_proper(&y));
 }
 
 #[test]
@@ -220,4 +228,83 @@ fn gev_mean_derivatives_have_reference_shapes_and_finite_values() {
     assert_eq!(d1[0], 1.0);
     assert!(d1.iter().all(|v| v.is_finite()));
     assert!(d2.iter().all(|v| v.is_finite()));
+}
+
+/// Deterministic GEV(loc 3, scale 1.5, shape 0.1) sample with a mild trend in `t`.
+fn gev_reduction_sample() -> (Vec<f64>, Vec<f64>) {
+    let n = 40;
+    let t: Vec<f64> = (0..n).map(|i| i as f64 / 10.0).collect();
+    let y = (0..n)
+        .map(|i| {
+            let u = (((i * 17) % n) as f64 + 0.5) / n as f64;
+            3.0 + 0.4 * t[i] + 1.5 / 0.1 * ((-u.ln()).powf(-0.1) - 1.0)
+        })
+        .collect();
+    (t, y)
+}
+
+#[test]
+fn gev_p1n_with_constant_predictor_reduces_to_gev() {
+    let (_, y) = gev_reduction_sample();
+    let gev = fit(&GenExtreme, &y, &GenExtreme.setics(&y, &[]));
+    let p1n = GenExtremeP1N::new(vec![vec![2.5; y.len()]], vec![2.5], vec![1.0]);
+    let init = p1n.setics(&y, &[]);
+    let r = fit(&p1n, &y, &init);
+    assert_close(r.loglik, gev.loglik, 1e-8, "gev_p1n constant-t loglik");
+    assert_close(r.ml_params[0], gev.ml_params[0], 1e-4, "loc");
+    // The slope multiplies an identically zero centered predictor.
+    assert_eq!(r.ml_params[1], init[1]);
+    assert_eq!(init[1], 0.0);
+    assert_close(r.ml_params[2], gev.ml_params[1], 1e-4, "scale");
+    assert_close(r.ml_params[3], gev.ml_params[2], 1e-4, "shape");
+    for &x in &[1.0, 3.0, 6.0] {
+        assert_close(
+            DmgsModel::pdf(&p1n, x, &r.ml_params),
+            GenExtreme.pdf(x, r.ml_params[0], r.ml_params[2], r.ml_params[3]),
+            1e-12,
+            "pdf",
+        );
+    }
+}
+
+#[test]
+fn gev_p123_with_constant_scale_and_shape_predictors_reduces_to_gev_p1() {
+    let (t, y) = gev_reduction_sample();
+    let p1 = GenExtremeP1::new(t.clone(), 2.0, 1.0);
+    let r1 = fit(&p1, &y, &p1.setics(&y, &[]));
+    let p123 = GenExtremeP123::new(
+        t,
+        vec![1.0; y.len()],
+        vec![-4.0; y.len()],
+        2.0,
+        1.0,
+        -4.0,
+        1.0,
+        1.0,
+        1.0,
+    );
+    let init = p123.setics(&y, &[]);
+    let r = fit(&p123, &y, &init);
+    assert_close(r.loglik, r1.loglik, 1e-8, "gev_p123 constant-t2/t3 loglik");
+    assert_close(r.ml_params[0], r1.ml_params[0], 1e-4, "a1");
+    assert_close(r.ml_params[1], r1.ml_params[1], 1e-4, "b1");
+    assert_close(r.ml_params[2], r1.ml_params[2].ln(), 1e-4, "log scale");
+    assert_close(r.ml_params[4], r1.ml_params[3], 1e-4, "shape");
+    // Slopes on identically zero centered predictors stay at their start.
+    assert_eq!(r.ml_params[3], init[3]);
+    assert_eq!(r.ml_params[5], init[5]);
+    for &x in &[1.0, 3.0, 6.0] {
+        assert_close(
+            DmgsModel::pdf(&p123, x, &r.ml_params),
+            DmgsModel::pdf(&p1, x, &r1.ml_params),
+            1e-5,
+            "pdf",
+        );
+        assert_close(
+            DmgsModel::cdf(&p123, x, &r.ml_params),
+            DmgsModel::cdf(&p1, x, &r1.ml_params),
+            1e-5,
+            "cdf",
+        );
+    }
 }

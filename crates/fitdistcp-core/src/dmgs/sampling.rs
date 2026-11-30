@@ -251,6 +251,11 @@ impl PosteriorDensity for GenExtremeP123 {
         // location, log-scale, and shape equations respectively; their mutual
         // collinearity is not itself a defect. A zero location residual leaves
         // the scale unidentified.
+        //
+        // This is a structural identifiability test only. It does not detect a
+        // shape path that reaches the `xi_i <= -1` support boundary; that
+        // regime is handled by `GenExtremeP123::revert2ml` in the prediction
+        // path, not here.
         if self.t1.is_empty()
             || self.t2.is_empty()
             || self.t3.is_empty()

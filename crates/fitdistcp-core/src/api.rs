@@ -649,7 +649,7 @@ pub fn predict_gev_p1n(
     init: &[f64],
 ) -> FitResult {
     let mut r = predict(model.clone(), req, init);
-    if r.ml_params[model.shape_index()].abs() >= 1.0 {
+    if model.revert2ml(r.ml_params[model.shape_index()]) {
         r.cp_quantiles = r.ml_quantiles.clone();
         r.cp_pdf = r.ml_pdf.clone();
         r.cp_mean = r.ml_mean;
@@ -669,9 +669,7 @@ pub fn predict_gev_p123(
     init: &[f64],
 ) -> FitResult {
     let mut r = predict(model.clone(), req, init);
-    let revert =
-        (0..req.y.len()).any(|i| model.shape(r.ml_params[4], r.ml_params[5], i).abs() >= 1.0);
-    if revert {
+    if model.revert2ml(r.ml_params[4], r.ml_params[5]) {
         r.cp_quantiles = r.ml_quantiles.clone();
         r.cp_pdf = r.ml_pdf.clone();
         r.cp_mean = r.ml_mean;

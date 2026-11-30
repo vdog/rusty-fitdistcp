@@ -898,6 +898,11 @@ missing data-driven start.
 | `gev_p1n` | Default Nelder–Mead stops at the iteration limit (`convergence = 1`, 502 function evaluations) with log-likelihood `-31.2888065955604`. The score there is far from zero (maximum absolute component `2.6851295418057`). Restarting the same Nelder–Mead still hits the iteration limit but improves the log-likelihood to `-31.2167344472722`; R BFGS converges at `-31.2144195515`. | Rust converges at log-likelihood `-31.214419547011349` with maximum absolute score `4.42e-9`. Starting Rust from the reference point moves to the same Rust optimum within `1e-8` in log-likelihood. | The reference point is a truncated Nelder–Mead iterate, not a stationary MLE. Matching it exactly requires reproducing the iteration cap; multistart correctly moves away from it. |
 | `gev_p123` | Default Nelder–Mead also stops at the iteration limit (`convergence = 1`, 501 function evaluations) with log-likelihood `-30.9872506943145`; a Nelder–Mead restart improves it to `-28.9299153876704`. Its observation-level shapes span `[-1.028853680315, 0.538527507517]`, and the minimum support multiplier `u = 1 + xi (y-mu)/sigma` is only `3.71842e-13`. | The best finite Rust candidate has log-likelihood `-24.577103253228930` but does not converge. Its shapes span `[-1.321533949393, 1.212284475359]`, with minimum support multiplier approximately `4.3e-14`. | With any observation-level `xi < -1`, the GEV density is unbounded as `u -> 0+`. Both fits are approaching that support boundary, so the fixture has no well-posed interior optimum under the reference parameterization to use as a correctness target. More aggressive multistart moves farther along the unbounded direction; exact parity would require arbitrary optimizer truncation or a deliberate model/constraint change. |
 
+For `gev_p1n`, the reference DMGS expansion itself is non-monotone in the upper
+tail on this high-shape small-n fixture (the original R implementation gives
+p = .8/.9/.95 CP quantiles 11.8297, 11.1010, 7.6861). The exception harness
+therefore asserts finite/bounded output rather than CP monotonicity.
+
 The fixture retains the reference values for these cases so a deliberate future
 decision about optimizer truncation, shape constraints, or reference deviation
 can be evaluated without regenerating fixtures. All other 24 family/model paths

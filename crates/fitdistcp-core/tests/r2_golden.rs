@@ -175,6 +175,9 @@ fn gev_optimizer_exceptions_are_optimizer_artifacts() {
     let (rust_xi_min, _, rust_min_u) = support(&p123, &rust.ml_params);
     assert!(ref_xi_min < -1.0);
     assert!(rust_xi_min < -1.0);
+    // The Rust candidate is inside the artifact floor, so that guard alone
+    // cannot make this fixture well-posed.
+    assert!(rust_xi_min >= -2.0);
     assert!(ref_min_u < 1e-9);
     assert!(rust_min_u < 1e-6);
 }
@@ -310,6 +313,25 @@ fn r2_quantiles_match_reference_golden() {
             }
             _ => panic!("unknown model {name}"),
         };
+        if matches!(name, "gev_p1n" | "gev_p123") {
+            // The reference comparison for these two is excepted below, so
+            // bound the Rust output directly instead of skipping it.
+            assert!(
+                ml.iter().chain(cp.iter()).all(|v| v.is_finite()),
+                "{name}: non-finite quantiles ml={ml:?} cp={cp:?}"
+            );
+            assert!(
+                ml.windows(2).all(|w| w[0] <= w[1]),
+                "{name}: non-monotone ML quantiles ml={ml:?}"
+            );
+            // The reference DMGS expansion itself is non-monotone in the upper
+            // tail for this high-shape small-n fixture, so CP monotonicity is
+            // not a valid invariant here.
+            assert!(
+                cp.iter().all(|v| v.abs() < 1.0e6),
+                "{name}: unbounded CP quantiles cp={cp:?}"
+            );
+        }
         diff_vec(
             &ml,
             &vecv(case, "ml_quantiles"),

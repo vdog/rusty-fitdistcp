@@ -207,9 +207,13 @@ impl GenExtremeP123 {
     }
 
     /// The reference `calc_revert2ml`: revert if any observation-level shape
-    /// has magnitude at least one.
+    /// has magnitude at least one, with the same Rust near-−1 widening used by
+    /// the other GEV families.
     pub fn revert2ml(&self, a3: f64, b3: f64) -> bool {
-        (0..self.t3.len()).any(|i| self.shape(a3, b3, i).abs() >= 1.0)
+        (0..self.t3.len()).any(|i| {
+            let xi = self.shape(a3, b3, i);
+            xi.abs() >= 1.0 || crate::models::gev_near_minus_one_shape(xi)
+        })
     }
 
     /// Residual sum of squares of the location regression `y ~ t1`, used only
@@ -290,6 +294,14 @@ impl Derivatives for GenExtremeP123 {
 
     fn valid_params_for(&self, params: &[f64], y: &[f64]) -> bool {
         if !self.valid_params(params) {
+            return false;
+        }
+        // See `GEV_SHAPE_ARTIFACT_FLOOR`: reject endpoint-likelihood artifacts
+        // at any observation-level shape.
+        if (0..self.t3.len()).any(|i| {
+            self.shape(params[4], params[5], i)
+                < crate::models::genextreme::GEV_SHAPE_ARTIFACT_FLOOR
+        }) {
             return false;
         }
         crate::models::gev_scale_and_location_ok(
