@@ -5,7 +5,7 @@
 #
 # Standard deviations and the lnorm CP mean come from R's global RNG in the
 # reference and from the port's own seeded stream in the port, so they agree
-# only to Monte-Carlo accuracy (TOLERANCE.md §11).
+# only to Monte-Carlo accuracy (TOLERANCE.md §12).
 #
 # Run from the repository root: Rscript tools/generate_r4_golden.R
 

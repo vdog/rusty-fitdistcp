@@ -1,6 +1,6 @@
 # Remaining R Port — Roadmap
 
-Status: **in progress** — R1 done, R2 done (merged in PR #14; two golden exceptions documented as reference-optimizer artifacts in `tests/golden/TOLERANCE.md` §9), R3 done (§5.4), R4 done (§6), R5–R6 not started.
+Status: **in progress** — R1 done, R2 done (merged in PR #14; two golden exceptions documented as reference-optimizer artifacts in `tests/golden/TOLERANCE.md` §9), R3 done (§5.4), R4 done (§6), R5 done (§7.4), R6 not started.
 
 | Phase | State |
 |---|---|
@@ -8,7 +8,7 @@ Status: **in progress** — R1 done, R2 done (merged in PR #14; two golden excep
 | R2 — 26 missing families | **done** (2 documented golden exceptions) |
 | R3 — optional outputs | **done** (§5.4) |
 | R4 — model selection | **done** (§6) |
-| R5 — reliability testing | not started |
+| R5 — reliability testing | **done** (§7.4) |
 | R6 — extras | not started |
  This document is the single source of truth for the
 work that remains to reach feature parity with the reference R package
@@ -57,8 +57,8 @@ What is **not** ported:
    R3 done; see §5.4.
 4. **Model selection**: `ms_flat_1tail`, `ms_flat_2tail`, `ms_predictors_1tail`,
    `ms_predictors_2tail`.
-5. **Reliability testing**: `reltest` is a simplified 8-model version;
-   `reltest2` and both plot routines are missing.
+5. **Reliability testing**: `reltest`, `reltest2` and both plot routines —
+   R5 done; see §7.4.
 6. **Extras**: plotting, manual helpers (`man`, `manf`, `manr`), example data
    (`data/*.rda`), and the experimental `ppm` code.
 
@@ -365,7 +365,7 @@ reference's return data frames. The weight computation
 
 **Status: done.** The four drivers are in
 `crates/fitdistcp-r/R/model-selection.R`, tested against the reference data
-frames in `tests/golden/r4_golden.json` (`TOLERANCE.md` §11).
+frames in `tests/golden/r4_golden.json` (`TOLERANCE.md` §12).
 
 - The 17 flat `q***_cp` wrappers the drivers call now take `means = FALSE`;
   when set, `ml_mean`/`cp_mean` carry the predictive means with the reference
@@ -406,6 +406,39 @@ R3.3, so it comes after R3.
 `testppm_plot` (9 panels) and the `reltest2` plot. These are R graphics code;
 port them as R functions in `crates/fitdistcp-r/R/` rather than reimplementing
 base graphics in Rust.
+
+### 7.4 R5 status
+
+Landed as R functions in `crates/fitdistcp-r/R/` (`reltest.R`, `reltest2.R`,
+`reltest_plots.R`); fixture `tests/golden/r5_golden.json` (generator
+`tools/generate_r5_golden.R`), tolerances in `tests/golden/TOLERANCE.md` §11,
+tests in `crates/fitdistcp-r/tests/testthat/test-r5-reltest.R`.
+
+- [x] `reltest` for 36 of the 37 reference names, with `nrepeats`, `dmgs`,
+      `unbiasedv`, `pwm`, `minxi`, `maxxi` and `maxfreqexceeded` (`gev`,
+      `gpd_k1`, `gev_p1`, `gev_p12`). `debug` and `aderivs` are accepted and
+      ignored (the core has no debug output and no numerical-derivative path).
+- [x] `reltest2` for `gev`, `gpd_k1`, `gev_p1` (five method rows).
+- [x] `testppm_plot` and `reltest2_plot`.
+
+Deviations from §7.1–§7.2, all recorded in `TOLERANCE.md` §11:
+
+- **R-level orchestration, not `RelModel`.** The per-family `q***_cp` logic
+  lives in the R binding, and R5 is R-only, so `reltest` drives the bindings
+  from R (as §6 does for `ms_*`). The core `RelModel` (8 models) is unchanged
+  and still serves the Python `reltest`.
+- **`lst_p12k3` raises an error.** The reference lists it but its simulate /
+  predict / exceedance branches are commented out, and no `qlst_p12k3_cp`
+  exists there or here.
+- **Models the reference cannot run** (`unif`, `pareto_k2`, `pareto_p1k2`,
+  `frechet_k1`, `frechet_p2k1`, `gpd_k1`, `gev_p1k3`, `norm_p12`, `gev_p123`:
+  missing or too-short default parameters, or a broken dispatch branch) work
+  here, with defaults chosen to match the reference parameter order.
+- **`reltest2` fills only the `ml` and `cp` rows**, exactly as the reference
+  does; its `flat`, `jp` and `rh_ml` rows are zero predictions there too.
+- **Random streams differ.** Simulation uses base R generators, so results
+  match the reference statistically, not draw for draw; the golden test
+  compares predictions and exceedances on reference-simulated samples.
 
 ## 8. Phase R6 — Extras (R only)
 
@@ -469,9 +502,9 @@ Update this table as each phase lands.
 | PWM | GEV | done | R3 done | R + Python |
 | Custom prior / extramodels | GEV, GPD, norm_p12 | done (quantiles; means follow the `means` deviation) | R3 done | R + Python (GEV, GPD) |
 | Model selection | 4 functions | done | R4 done | R only |
-| `reltest` | 37 models | 8 models | R5 | R only |
-| `reltest2` | 3 models | none | R5 | R only |
-| Plots | 3 routines | none | R5 / R6 | R only |
+| `reltest` | 37 models | 36 (`lst_p12k3` is disabled in the reference) | R5 done | R only |
+| `reltest2` | 3 models | done | R5 done | R only |
+| Plots | 3 routines | `testppm_plot`, `reltest2_plot` | R5 done / R6 | R only |
 | Manual helpers | 3 blocks | none | R6 | R only |
 | Example data | 60+ datasets | none | R6 | R only |
 | `ppm` | stubs | none | R6 | R only |

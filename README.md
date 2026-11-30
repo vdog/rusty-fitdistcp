@@ -43,7 +43,7 @@ core ([`waic.rs`](crates/fitdistcp-core/src/waic.rs:1),
 [`logscores.rs`](crates/fitdistcp-core/src/logscores.rs:1)) but the bindings
 still return the reference placeholder strings; 26 model families, the optional
 outputs (bootstrap, PWM, custom prior, extramodels), model selection,
-`reltest2`, plotting, and the example data are still outstanding. See the
+the remaining plotting, and the example data are still outstanding. See the
 [Roadmap](#roadmap) and
 [`plans/remaining-r-port-roadmap.md`](plans/remaining-r-port-roadmap.md).
 
@@ -67,7 +67,7 @@ fitdistcp/
 │   │   │   │                        #   + posterior sampling (sampling.rs)
 │   │   │   ├── waic.rs              # WAIC (make_waic); not yet wired to the bindings
 │   │   │   ├── logscores.rs         # leave-one-out log scores; not yet wired
-│   │   │   ├── reltest.rs           # reliability test (8 of the reference's 37 models)
+│   │   │   ├── reltest.rs           # 8-model reliability test (Python); the full R `reltest` is in crates/fitdistcp-r/R/
 │   │   │   └── api.rs               # shared binding-agnostic structs + entry points
 │   │   ├── benches/                 # Criterion benchmarks + baselines + HOT_LOOPS.md
 │   │   └── tests/                   # golden/integration harnesses
@@ -431,8 +431,8 @@ bugs:
   [`logscores.rs`](crates/fitdistcp-core/src/logscores.rs:1)) but the bindings
   still return the reference placeholder strings. This is a scope boundary, not
   a numerics difference.
-- **`reltest` covers 8 of the reference's 37 models (Phase R5).** The remaining
-  models need the families from Phase R2 first.
+- **Python `reltest` covers 8 of the reference's 37 models.** The full
+  `reltest` / `reltest2` (Phase R5) are R only.
 
 The Python binding is a **drop-in replacement** for the reference `fitdistcp`
 v0.0.4 Python package (submodule API), with the flat API retained as deprecated
@@ -503,10 +503,9 @@ orchestration layers — model selection (`ms_*`), reliability testing
 - **Phase R4 — model selection (R only).** `ms_flat_1tail`, `ms_flat_2tail`,
   `ms_predictors_1tail`, `ms_predictors_2tail`. These are R-level orchestration
   over the `q***_cp` routines and depend on R1 and on the families in each list.
-- **Phase R5 — reliability testing (R only).** Extend `reltest` from the
-  simplified 8-model version to the full reference list, add `reltest2`, and
-  port the `testppm_plot` / `reltest2` plots. **Waits for all of R2**, because
-  the full `reltest` covers all 37 models.
+- **Phase R5 — reliability testing (R only). Done.** `reltest` over the
+  reference model list, `reltest2`, and the `testppm_plot` / `reltest2_plot`
+  plots, as R functions in `crates/fitdistcp-r/R/`.
 - **Phase R6 — extras (R only).** Plotting, the manual helpers (`man`, `manf`,
   `manr`), the example data (`data/*.rda`), and the experimental `ppm` stubs.
 
@@ -520,9 +519,9 @@ orchestration layers — model selection (`ms_*`), reliability testing
 | PWM | GEV | placeholder | R3 | R + Python |
 | Custom prior / extramodels | GEV, GPD | placeholder | R3 | R + Python |
 | Model selection | 4 functions | none | R4 | R only |
-| `reltest` | 37 models | 8 models | R5 | R only |
-| `reltest2` | 3 models | none | R5 | R only |
-| Plots | 3 routines | none | R5 / R6 | R only |
+| `reltest` | 37 models | 36 (`lst_p12k3` is disabled in the reference) | R5 done | R only |
+| `reltest2` | 3 models | done | R5 done | R only |
+| Plots | 3 routines | `testppm_plot`, `reltest2_plot` | R5 done / R6 | R only |
 | Manual helpers | 3 blocks | none | R6 | R only |
 | Example data | 60+ datasets | none | R6 | R only |
 | `ppm` | stubs | none | R6 | R only |

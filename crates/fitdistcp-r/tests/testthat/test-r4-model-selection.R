@@ -1,6 +1,6 @@
 # Phase R4 model selection drivers against the reference data frames in
 # tests/golden/r4_golden.json (tools/generate_r4_golden.R). Tolerances:
-# tests/golden/TOLERANCE.md §11.
+# tests/golden/TOLERANCE.md §12.
 
 golden_path <- file.path("..", "..", "..", "..", "tests", "golden", "r4_golden.json")
 

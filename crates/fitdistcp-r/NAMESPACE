@@ -119,6 +119,9 @@ export(qweibull_cp)
 export(qweibull_p2_cp)
 export(rcauchy_cp)
 export(rcauchy_p1_cp)
+export(reltest)
+export(reltest2)
+export(reltest2_plot)
 export(rexp_cp)
 export(rexp_p1_cp)
 export(rfrechet_k1_cp)
@@ -157,6 +160,7 @@ export(rweibull_p2_cp)
 export(sum_values)
 export(tcauchy_cp)
 export(tcauchy_p1_cp)
+export(testppm_plot)
 export(texp_cp)
 export(texp_p1_cp)
 export(tfrechet_k1_cp)
@@ -192,4 +196,13 @@ export(tpareto_p1k2_cp)
 export(tunif_cp)
 export(tweibull_cp)
 export(tweibull_p2_cp)
+importFrom(graphics,
+  legend,
+  lines,
+  par,
+  plot,
+  points,
+  rect,
+  text
+)
 useDynLib(rusty.fitdistcp, .registration = TRUE)
