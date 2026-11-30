@@ -51,7 +51,8 @@ the Pareto so that the minimum is slightly greater than 1.
 
 Standard deviations (and the \code{lnorm} CP mean) are estimated from 100000
 deviates of the corresponding \verb{r***_cp} routine, which is seeded, so the
-result is deterministic.
+result is deterministic. These draws (one million per call) dominate the
+run time.
 
 Deviations from the reference: the maximum likelihood return period of the
 exponential is filled in (the reference leaves it at 0), the QQ panels for

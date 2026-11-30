@@ -115,7 +115,8 @@ ms_weight_colnames <- c("models", "maic", "weights", "logscore", "weights",
 #' @details
 #' Standard deviations (and the `lnorm` CP mean) are estimated from 100000
 #' deviates of the corresponding `r***_cp` routine, which is seeded, so the
-#' result is deterministic.
+#' result is deterministic. These draws (one million per call) dominate the
+#' run time.
 #'
 #' Deviations from the reference: the maximum likelihood return period of the
 #' exponential is filled in (the reference leaves it at 0), the QQ panels for
@@ -220,15 +221,19 @@ ms_flat_1tail <- function(x, index = 1, nyears = 10,
   }
 
   mle <- ms_param_matrix(lapply(qq, function(q) c(q$ml_value, q$ml_params)), 3, NA)
+  # Row indices below follow `models`: 2 pareto_k2, 4 lnorm, 5 frechet_k1,
+  # 7 gamma, 8 invgamma, 10 gpd_k1.
   # The core gamma is (shape, rate); the reference reports (shape, scale).
   mle[7, 3] <- 1 / mle[7, 3]
   mleparams_df <- data.frame(models, mle)
   colnames(mleparams_df) <- c("models", "maxlik value", "param 1", "param 2")
 
   # The reference AIC counts two parameters for the Pareto (kscale included).
-  qq[[2]]$maic[3] <- qq[[2]]$maic[3] - 1
+  # Applied to a copy so the fits themselves stay untouched.
+  scored <- qq
+  scored[[2]]$maic[3] <- scored[[2]]$maic[3] - 1
   modelselection_df <- ms_selection_df(
-    models, qq, no_logscore = 10, no_logscore_value = NA,
+    models, scored, no_logscore = 10, no_logscore_value = NA,
     colnames_ = c("model", "maic", "weights1", "logscore", "weights2",
                   "waic1", "weights3", "waic2", "weights4"))
   aic <- -2 * as.vector(modelselection_df$maic)
@@ -318,6 +323,7 @@ ms_flat_2tail <- function(x) {
     qgnorm_k3_cp(xx, pp1, waicscores = TRUE, logscores = TRUE, means = TRUE),
     qgumbel_cp(xx, pp1, waicscores = TRUE, logscores = TRUE, means = TRUE),
     qlogis_cp(xx, pp1, waicscores = TRUE, logscores = TRUE, means = TRUE),
+    # kdf = 5 here and kdf = 3 in `ms_predictors_2tail`: both as the reference.
     qlst_k3_cp(xx, pp1, waicscores = TRUE, logscores = TRUE, means = TRUE, kdf = 5),
     qcauchy_cp(xx, pp1, waicscores = TRUE, logscores = TRUE, means = TRUE),
     qgev_cp(xx, pp1, waicscores = TRUE, means = TRUE)
@@ -474,6 +480,7 @@ ms_predictors_2tail <- function(x, t) {
     qnorm_p1_cp(xx, tt, t0 = NA, n0 = nx, p = pp1, waicscores = TRUE, logscores = TRUE),
     qgumbel_p1_cp(xx, tt, n0 = nx, p = pp1, waicscores = TRUE, logscores = TRUE),
     qlogis_p1_cp(xx, tt, n0 = nx, p = pp1, waicscores = TRUE, logscores = TRUE),
+    # kdf = 3 (the flat driver uses 5): both as the reference.
     qlst_p1k3_cp(xx, tt, n0 = nx, p = pp1, kdf = 3, waicscores = TRUE, logscores = TRUE),
     qcauchy_p1_cp(xx, tt, n0 = nx, p = pp1, waicscores = TRUE, logscores = TRUE),
     qgev_p1_cp(xx, tt, t0 = NA, n0 = nx, p = pp1, waicscores = TRUE)
