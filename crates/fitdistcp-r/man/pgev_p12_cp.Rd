@@ -4,7 +4,18 @@
 \alias{pgev_p12_cp}
 \title{GEV-with-two-predictors CP CDFs (reference \code{pgev_p12_cp}).}
 \usage{
-pgev_p12_cp(x, t1, t2, t01, t02, n01, n02, y, rust = FALSE, nrust = 1000)
+pgev_p12_cp(
+  x,
+  t1,
+  t2,
+  t01 = NA,
+  t02 = NA,
+  n01 = NA,
+  n02 = NA,
+  y = x,
+  rust = FALSE,
+  nrust = 1000
+)
 }
 \arguments{
 \item{x}{Numeric vector of observations (the data the model is fitted to).}

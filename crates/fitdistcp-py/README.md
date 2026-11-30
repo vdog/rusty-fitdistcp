@@ -99,10 +99,18 @@ Notes on specific fields:
 - `degenerate_fit` (Issue 2 re-check, item B) is `true` when the GEV fit is
   degenerate (a spurious `scale -> 0` maximum on a very short record). In that
   case `cp_quantiles` / `cp_pdf` are `NaN` rather than huge finite numbers; the
-  MLE parameters are still reported. It is `false` for all other models/paths.
+  MLE parameters are still reported. The predictor GEVs (`genextreme_p1`,
+  `genextreme_p12`) also set it when their CP output is `NaN`, for example with
+  a constant predictor. It is `false` for all other models/paths.
 - `cp_monotone_clamped` is `true` when the Rust-only monotonicity guard raised a
   CP quantile to keep the curve non-decreasing (see `tests/golden/TOLERANCE.md`
-  §7).
+  §7). The guard follows the ascending order of `p`, so `p` may be given in any
+  order.
+- `unsupported_record` is `true` when the record is outside the regime the
+  reference is validated for: a GEV ML shape `>= 1`, fewer than 8 non-zero
+  points, or a CP curve the monotonicity guard flattened to a single value.
+  **The returned levels have no meaning when this flag is set**, however
+  plausible or huge they look; do not use them.
 
 - `maic` is the reference **3-vector** `[ml_value, -nparams, ml_value - nparams]`.
 - `standard_errors` is a NumPy **object-dtype** array; entries may be the string

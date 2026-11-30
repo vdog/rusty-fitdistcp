@@ -4,7 +4,7 @@
 \alias{rnorm_p1_cp}
 \title{Normal-with-predictor CP random deviates (reference \code{rnorm_p1_cp}).}
 \usage{
-rnorm_p1_cp(n, x, t, t0, n0, rust = FALSE)
+rnorm_p1_cp(n, x, t, t0 = NA, n0 = NA, rust = FALSE)
 }
 \arguments{
 \item{n}{Integer scalar: the number of random deviates or posterior samples

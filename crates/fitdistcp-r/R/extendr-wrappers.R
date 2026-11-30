@@ -60,25 +60,25 @@ tnorm_cp <- function(method, n, x) .Call(wrap__tnorm_cp, method, n, x)
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-qnorm_p1_cp <- function(x, t, t0, n0, p, rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qnorm_p1_cp, x, t, t0, n0, p, waicscores, logscores, rust, nrust)
+qnorm_p1_cp <- function(x, t, t0 = NA, n0 = NA, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qnorm_p1_cp, x, t, t0, n0, p, waicscores, logscores, rust, nrust)
 
 #' Normal-with-predictor CP densities (reference `dnorm_p1_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-dnorm_p1_cp <- function(x, t, t0, n0, y, rust = FALSE, nrust = 1000) .Call(wrap__dnorm_p1_cp, x, t, t0, n0, y, rust, nrust)
+dnorm_p1_cp <- function(x, t, t0 = NA, n0 = NA, y = x, rust = FALSE, nrust = 1000) .Call(wrap__dnorm_p1_cp, x, t, t0, n0, y, rust, nrust)
 
 #' Normal-with-predictor CP CDFs (reference `pnorm_p1_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-pnorm_p1_cp <- function(x, t, t0, n0, y, rust = FALSE, nrust = 1000) .Call(wrap__pnorm_p1_cp, x, t, t0, n0, y, rust, nrust)
+pnorm_p1_cp <- function(x, t, t0 = NA, n0 = NA, y = x, rust = FALSE, nrust = 1000) .Call(wrap__pnorm_p1_cp, x, t, t0, n0, y, rust, nrust)
 
 #' Normal-with-predictor CP random deviates (reference `rnorm_p1_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-rnorm_p1_cp <- function(n, x, t, t0, n0, rust = FALSE) .Call(wrap__rnorm_p1_cp, n, x, t, t0, n0, rust)
+rnorm_p1_cp <- function(n, x, t, t0 = NA, n0 = NA, rust = FALSE) .Call(wrap__rnorm_p1_cp, n, x, t, t0, n0, rust)
 
 #' Normal-with-predictor posterior theta samples (reference `tnorm_p1_cp`; RUST posterior sampling).
 #' @inheritParams fitdistcp_params
@@ -120,25 +120,25 @@ tgev_cp <- function(method, n, x) .Call(wrap__tgev_cp, method, n, x)
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-qgev_p1_cp <- function(x, t, t0, n0, p, rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qgev_p1_cp, x, t, t0, n0, p, waicscores, logscores, rust, nrust)
+qgev_p1_cp <- function(x, t, t0 = NA, n0 = NA, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qgev_p1_cp, x, t, t0, n0, p, waicscores, logscores, rust, nrust)
 
 #' GEV-with-predictor CP densities (reference `dgev_p1_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-dgev_p1_cp <- function(x, t, t0, n0, y, rust = FALSE, nrust = 1000) .Call(wrap__dgev_p1_cp, x, t, t0, n0, y, rust, nrust)
+dgev_p1_cp <- function(x, t, t0 = NA, n0 = NA, y = x, rust = FALSE, nrust = 1000) .Call(wrap__dgev_p1_cp, x, t, t0, n0, y, rust, nrust)
 
 #' GEV-with-predictor CP CDFs (reference `pgev_p1_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-pgev_p1_cp <- function(x, t, t0, n0, y, rust = FALSE, nrust = 1000) .Call(wrap__pgev_p1_cp, x, t, t0, n0, y, rust, nrust)
+pgev_p1_cp <- function(x, t, t0 = NA, n0 = NA, y = x, rust = FALSE, nrust = 1000) .Call(wrap__pgev_p1_cp, x, t, t0, n0, y, rust, nrust)
 
 #' GEV-with-predictor CP random deviates (reference `rgev_p1_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-rgev_p1_cp <- function(n, x, t, t0, n0, rust = FALSE) .Call(wrap__rgev_p1_cp, n, x, t, t0, n0, rust)
+rgev_p1_cp <- function(n, x, t, t0 = NA, n0 = NA, rust = FALSE) .Call(wrap__rgev_p1_cp, n, x, t, t0, n0, rust)
 
 #' GEV-with-predictor posterior theta samples (reference `tgev_p1_cp`; RUST posterior sampling).
 #' @inheritParams fitdistcp_params
@@ -150,25 +150,25 @@ tgev_p1_cp <- function(n, x, t) .Call(wrap__tgev_p1_cp, n, x, t)
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-qgev_p12_cp <- function(x, t1, t2, t01, t02, n01, n02, p, rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qgev_p12_cp, x, t1, t2, t01, t02, n01, n02, p, waicscores, logscores, rust, nrust)
+qgev_p12_cp <- function(x, t1, t2, t01 = NA, t02 = NA, n01 = NA, n02 = NA, p = seq(0.1, 0.9, 0.1), rust = FALSE, nrust = 100000, waicscores = FALSE, logscores = FALSE) .Call(wrap__qgev_p12_cp, x, t1, t2, t01, t02, n01, n02, p, waicscores, logscores, rust, nrust)
 
 #' GEV-with-two-predictors CP densities (reference `dgev_p12_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-dgev_p12_cp <- function(x, t1, t2, t01, t02, n01, n02, y, rust = FALSE, nrust = 1000) .Call(wrap__dgev_p12_cp, x, t1, t2, t01, t02, n01, n02, y, rust, nrust)
+dgev_p12_cp <- function(x, t1, t2, t01 = NA, t02 = NA, n01 = NA, n02 = NA, y = x, rust = FALSE, nrust = 1000) .Call(wrap__dgev_p12_cp, x, t1, t2, t01, t02, n01, n02, y, rust, nrust)
 
 #' GEV-with-two-predictors CP CDFs (reference `pgev_p12_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-pgev_p12_cp <- function(x, t1, t2, t01, t02, n01, n02, y, rust = FALSE, nrust = 1000) .Call(wrap__pgev_p12_cp, x, t1, t2, t01, t02, n01, n02, y, rust, nrust)
+pgev_p12_cp <- function(x, t1, t2, t01 = NA, t02 = NA, n01 = NA, n02 = NA, y = x, rust = FALSE, nrust = 1000) .Call(wrap__pgev_p12_cp, x, t1, t2, t01, t02, n01, n02, y, rust, nrust)
 
 #' GEV-with-two-predictors CP random deviates (reference `rgev_p12_cp`).
 #' @inheritParams fitdistcp_params
 #' @export
 #' @inheritParams fitdistcp_params
-rgev_p12_cp <- function(n, x, t1, t2, t01, t02, n01, n02, rust = FALSE) .Call(wrap__rgev_p12_cp, n, x, t1, t2, t01, t02, n01, n02, rust)
+rgev_p12_cp <- function(n, x, t1, t2, t01 = NA, t02 = NA, n01 = NA, n02 = NA, rust = FALSE) .Call(wrap__rgev_p12_cp, n, x, t1, t2, t01, t02, n01, n02, rust)
 
 #' GEV-with-two-predictors posterior theta samples (reference `tgev_p12_cp`; RUST posterior sampling).
 #' @inheritParams fitdistcp_params
