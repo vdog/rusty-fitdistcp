@@ -120,3 +120,20 @@ test_that("norm_p12 bootstrap and Laplace quantiles are wired", {
   expect_equal(mean(th[, 2]), q$ml_params[2], tolerance = 0.2)
   expect_equal(dim(tnorm_p12_cp(15, x, t1, t2)$theta_samples), c(15L, 4L))
 })
+
+test_that("norm_p12 bootstrap refits x and evaluates at y", {
+  grid <- seq(0, 1, length.out = 30)
+  t1 <- seq(-1, 1, length.out = 30)
+  t2 <- t1 + 0.2 * t1 * t1 + 0.17 * sin(9 * t1)
+  x <- 10 + 1.5 * t1 + 0.35 * sin(17 * grid) + 0.11 * cos(31 * grid)
+  y <- c(8.7, 10.2, 11.9, 13)
+  th <- tnorm_p12_cp(20, x, t1, t2, method = "boot")$theta_samples
+  mu <- th[, 1] + 0.5 * th[, 2]
+  sg <- exp(th[, 3] + 0.3 * th[, 4])
+  want_pdf <- sapply(y, function(v) mean(stats::dnorm(v, mu, sg)))
+  want_cdf <- sapply(y, function(v) mean(stats::pnorm(v, mu, sg)))
+  d <- dnorm_p12_cp(x, t1, t2, t01 = 0.5, t02 = 0.3, y = y, boot = TRUE, nboot = 20)
+  p <- pnorm_p12_cp(x, t1, t2, t01 = 0.5, t02 = 0.3, y = y, boot = TRUE, nboot = 20)
+  expect_equal(d$bs_pdf, want_pdf, tolerance = 1e-8)
+  expect_equal(p$bs_cdf, want_cdf, tolerance = 1e-8)
+})

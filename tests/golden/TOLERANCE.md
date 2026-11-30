@@ -929,7 +929,11 @@ fixture: [`r3_golden.json`](r3_golden.json).
 
 **Rationale.** The DMGS variants are evaluated at the reference's own
 `ml_params`, so the comparison isolates the prior-slope / third-derivative
-substitution from optimizer differences; both sides use analytic derivatives.
+substitution from optimizer differences. The GEV and GPD rows use analytic
+derivatives on both sides. `NormalP12` has an analytic score and Hessian but
+no analytic third derivatives (the port falls back to finite differences,
+the reference's are analytic); its `lp_quantiles` zero that tensor, so the
+difference does not enter.
 The PWM shape is the root of `(3^xi - 1)/(2^xi - 1) = (3 w2 - w0)/(2 w1 - w0)`;
 `fExtremes::gevFit` finds it with `uniroot` at its default tolerance
 (`.Machine$double.eps^0.25`, about `1.2e-4`), while the port solves it to

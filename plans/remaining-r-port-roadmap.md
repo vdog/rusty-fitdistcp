@@ -334,6 +334,12 @@ Deliberate deviations from the reference:
   `method = "boot"`.
 - `tnorm_p12_cp(n, x, t1, t2, method = "rust")` takes `method` last; the
   reference takes it first. The existing positional signature is kept.
+- Bootstrap refit starts differ from the reference. `gev_boot` and
+  `norm_p12_boot` call `setics` inside the loop with the previous `ics`, so
+  only the first resample gets a data-driven start and every later refit
+  reuses that first start. The port starts each `norm_p12` refit from its own
+  resample's regression (`lm(x ~ t1)`, as `norm_p12_setics`), and each GEV
+  and normal refit from the fixed vector the binding passes.
 - The PWM shape root is solved to machine precision; the reference stops at
   `uniroot`'s default tolerance, so `pw_params` agree to about `1e-4`.
 

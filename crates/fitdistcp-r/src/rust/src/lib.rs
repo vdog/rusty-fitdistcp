@@ -511,6 +511,9 @@ fn r_cp_list_norm_p1(r: &NormP1Result, mean_t: f64, cp_method: &str) -> List {
 
 /// Phase R3: read the reference `boot`/`nboot` arguments. `None` when the
 /// bootstrap was not requested.
+///
+/// `nboot` below 1 (or `NA`) is raised to 1, the same clamp `nrust` gets;
+/// the reference would loop over `1:nboot` instead.
 fn boot_request(boot: &Robj, nboot: &Robj, default_nboot: f64) -> Result<Option<usize>> {
     if !logical_flag(boot) {
         return Ok(None);

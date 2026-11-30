@@ -12,7 +12,7 @@ use fitdistcp_core::models::{GenExtreme, GenPareto};
 use fitdistcp_core::optional::{gev_custom_quantiles, gev_pwm_params, gpd_extra_models};
 use serde_json::Value;
 
-/// DMGS variants at the reference MLE (analytic derivatives on both sides).
+/// DMGS variants at the reference MLE (derivative provenance: TOLERANCE.md §10).
 const DMGS_RTOL: f64 = 1e-6;
 /// PWM: the reference shape comes from `uniroot` at its default tolerance
 /// (`.Machine$double.eps^0.25 ~ 1.2e-4`); the port solves to machine precision.

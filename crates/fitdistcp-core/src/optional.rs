@@ -343,11 +343,8 @@ pub enum ThirdDerivatives {
 /// optionally the third-derivative tensor) replaced, which is how the
 /// reference builds its `custom_quantiles`, `lp_quantiles`, `lp2_quantiles`
 /// and `dpi_quantiles`. Returns `NaN`s when the observed information is
-/// singular.
-///
-/// # Panics
-///
-/// Panics if `lambdad.len() != model.n_params()`.
+/// singular, or when `params` or `lambdad` do not have `model.n_params()`
+/// entries.
 pub fn dmgs_quantiles_with_prior<M: DmgsModel + Clone + Sync>(
     model: &M,
     params: &[f64],
@@ -357,8 +354,10 @@ pub fn dmgs_quantiles_with_prior<M: DmgsModel + Clone + Sync>(
     third: ThirdDerivatives,
 ) -> Vec<f64> {
     let dim = model.n_params();
-    assert_eq!(lambdad.len(), dim, "lambdad length must equal n_params");
     let nalpha = p.len();
+    if lambdad.len() != dim || params.len() != dim {
+        return vec![f64::NAN; nalpha];
+    }
     let n = y.len() as f64;
     let integ = DmgsIntegrator::new(model.clone());
     let Some(lddi) = crate::dmgs::invert(&integ.normalized_ldd(params, y)) else {
@@ -399,6 +398,9 @@ pub fn dmgs_quantiles_with_prior<M: DmgsModel + Clone + Sync>(
 /// reference.
 pub fn gev_custom_quantiles(params: &[f64], y: &[f64], p: &[f64], customprior: f64) -> Vec<f64> {
     let model = crate::models::GenExtreme;
+    if params.len() != 3 {
+        return vec![f64::NAN; p.len()];
+    }
     if model.revert2ml(params[2]) {
         return p
             .iter()
@@ -437,6 +439,14 @@ pub fn gpd_extra_models(
     p: &[f64],
     customprior: f64,
 ) -> GpdExtraModels {
+    if params.len() != 2 {
+        let nan = vec![f64::NAN; p.len()];
+        return GpdExtraModels {
+            lp_quantiles: nan.clone(),
+            lp2_quantiles: nan.clone(),
+            dpi_quantiles: nan,
+        };
+    }
     if model.revert2ml(params[1]) {
         let ml: Vec<f64> = p
             .iter()
@@ -495,6 +505,25 @@ mod tests {
         assert!(pdf[1] > 0.0 && pdf[0] < 1e-12);
         assert!(cdf[0] < 1e-9 && cdf[2] > 1.0 - 1e-9 && cdf[1] > 0.0 && cdf[1] < 1.0);
         assert!(norm_p12_bootstrap(&y, &t1[..5], &t2, 3, 1).is_empty());
+    }
+
+    #[test]
+    fn wrong_length_inputs_give_nan_not_a_panic() {
+        let y = [1.0, 2.0, 3.5, 5.0];
+        let p = [0.1, 0.9];
+        let nan = |v: &[f64]| v.len() == 2 && v.iter().all(|x| x.is_nan());
+        assert!(nan(&gev_custom_quantiles(&[1.0, 1.0], &y, &p, 0.0)));
+        assert!(nan(
+            &gpd_extra_models(&GenPareto, &[1.0], &y, &p, 0.0).dpi_quantiles
+        ));
+        assert!(nan(&dmgs_quantiles_with_prior(
+            &Normal,
+            &[2.0, 1.0],
+            &y,
+            &p,
+            &[0.0],
+            ThirdDerivatives::Zero
+        )));
     }
 
     #[test]
