@@ -194,3 +194,55 @@ fn multistart_fits_improve_likelihood_on_synthetic_regression_data() {
     assert!(gf.ml_params.iter().all(|v| v.is_finite()));
     assert!(gf.loglik > gev.loglik(&init, &gy));
 }
+
+fn close_reduction(a: f64, b: f64, what: &str) {
+    let tol = 2e-10 + 2e-10 * b.abs();
+    assert!((a - b).abs() <= tol, "{what}: actual={a} expected={b}");
+}
+
+#[test]
+fn constant_predictor_scale_location_models_reduce_to_nonpredictor_families() {
+    use fitdistcp_core::models::{GevK3, Weibull};
+    let t = vec![2.0, 2.0, 2.0, 2.0, 2.0];
+    let x = 0.73;
+    let p = 0.63;
+
+    let wp = WeibullP2::new(t.clone(), 2.0, 0.0);
+    let wparams = [2.3, 0.2, 99.0];
+    let wb = [2.3, 0.2_f64.exp()];
+    close_reduction(
+        <WeibullP2 as DmgsModel>::pdf(&wp, x, &wparams),
+        <Weibull as DmgsModel>::pdf(&Weibull, x, &wb),
+        "weibull pdf",
+    );
+    close_reduction(
+        <WeibullP2 as DmgsModel>::cdf(&wp, x, &wparams),
+        <Weibull as DmgsModel>::cdf(&Weibull, x, &wb),
+        "weibull cdf",
+    );
+    close_reduction(
+        <WeibullP2 as DmgsModel>::quantile(&wp, p, &wparams),
+        <Weibull as DmgsModel>::quantile(&Weibull, p, &wb),
+        "weibull quantile",
+    );
+
+    let gp = GevP1K3::new(t, 2.0, 0.0, 0.1);
+    let gparams = [0.25, 99.0, 0.8];
+    let gb = [0.25, 0.8];
+    let gev = GevK3::new(0.1);
+    close_reduction(
+        <GevP1K3 as DmgsModel>::pdf(&gp, x, &gparams),
+        <GevK3 as DmgsModel>::pdf(&gev, x, &gb),
+        "gev pdf",
+    );
+    close_reduction(
+        <GevP1K3 as DmgsModel>::cdf(&gp, x, &gparams),
+        <GevK3 as DmgsModel>::cdf(&gev, x, &gb),
+        "gev cdf",
+    );
+    close_reduction(
+        <GevP1K3 as DmgsModel>::quantile(&gp, p, &gparams),
+        <GevK3 as DmgsModel>::quantile(&gev, p, &gb),
+        "gev quantile",
+    );
+}

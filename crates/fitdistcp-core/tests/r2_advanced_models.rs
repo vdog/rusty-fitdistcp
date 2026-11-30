@@ -308,3 +308,33 @@ fn gev_p123_with_constant_scale_and_shape_predictors_reduces_to_gev_p1() {
         );
     }
 }
+
+#[test]
+fn norm_p12_with_constant_scale_predictor_reduces_to_norm_p1() {
+    use fitdistcp_core::models::NormalP1;
+    let t1 = vec![-1.0, 0.0, 1.0, 2.0, 3.0];
+    let t2 = vec![4.0; 5];
+    let p12 = NormalP12::new(t1.clone(), t2, 1.5, 4.0, 1.0, 1.0);
+    let p1 = NormalP1::new(t1, 1.5, 1.0);
+    let params12 = [0.25, -0.2, 0.1, 99.0];
+    let params1 = [0.25, -0.2, 0.1_f64.exp()];
+    let x = 0.73;
+    assert_close(
+        DmgsModel::pdf(&p12, x, &params12),
+        DmgsModel::pdf(&p1, x, &params1),
+        1e-12,
+        "norm_p12 reduction pdf",
+    );
+    assert_close(
+        DmgsModel::cdf(&p12, x, &params12),
+        DmgsModel::cdf(&p1, x, &params1),
+        1e-12,
+        "norm_p12 reduction cdf",
+    );
+    assert_close(
+        DmgsModel::quantile(&p12, 0.63, &params12),
+        DmgsModel::quantile(&p1, 0.63, &params1),
+        1e-12,
+        "norm_p12 reduction quantile",
+    );
+}

@@ -413,3 +413,85 @@ fn mle_smoke_fits_are_finite_for_all_r2_p1_models() {
         );
     }
 }
+
+fn assert_family_close(actual: f64, expected: f64, what: &str) {
+    let tol = 2e-10 + 2e-10 * expected.abs();
+    assert!(
+        (actual - expected).abs() <= tol,
+        "{what}: actual={actual} expected={expected}"
+    );
+}
+
+#[test]
+fn constant_predictor_models_reduce_to_nonpredictor_families() {
+    use fitdistcp_core::models::{Cauchy, Exponential, Gumbel, LogNormal, Logistic};
+    let t = vec![2.0, 2.0, 2.0, 2.0, 2.0];
+    let x = 0.73;
+    let prob = 0.63;
+    let slope = 99.0;
+
+    let exp = ExpP1::new(t.clone(), 2.0, 1.0);
+    let ep = [0.25, slope];
+    let expp = [(-0.25_f64).exp()];
+    assert_family_close(
+        DmgsModel::pdf(&exp, x, &ep),
+        DmgsModel::pdf(&Exponential, x, &expp),
+        "exp pdf",
+    );
+    assert_family_close(
+        DmgsModel::cdf(&exp, x, &ep),
+        DmgsModel::cdf(&Exponential, x, &expp),
+        "exp cdf",
+    );
+    assert_family_close(
+        DmgsModel::quantile(&exp, prob, &ep),
+        DmgsModel::quantile(&Exponential, prob, &expp),
+        "exp quantile",
+    );
+
+    macro_rules! locscale {
+        ($pred:expr, $base:expr, $name:literal) => {{
+            let pp = [0.25, slope, 0.8];
+            let bp = [0.25, 0.8];
+            assert_family_close(
+                DmgsModel::pdf(&$pred, x, &pp),
+                DmgsModel::pdf(&$base, x, &bp),
+                concat!($name, " pdf"),
+            );
+            assert_family_close(
+                DmgsModel::cdf(&$pred, x, &pp),
+                DmgsModel::cdf(&$base, x, &bp),
+                concat!($name, " cdf"),
+            );
+            assert_family_close(
+                DmgsModel::quantile(&$pred, prob, &pp),
+                DmgsModel::quantile(&$base, prob, &bp),
+                concat!($name, " quantile"),
+            );
+        }};
+    }
+    locscale!(LnormP1::new(t.clone(), 2.0, 1.0), LogNormal, "lnorm");
+    locscale!(LogisP1::new(t.clone(), 2.0, 1.0), Logistic, "logis");
+    locscale!(CauchyP1::new(t.clone(), 2.0, 1.0), Cauchy, "cauchy");
+    locscale!(GumbelP1::new(t.clone(), 2.0, 1.0), Gumbel, "gumbel");
+
+    let lst = LstP1K3::new(t, 2.0, 1.0, 5.0);
+    let lp = [0.25, slope, 0.8];
+    let lbase = fitdistcp_core::models::LstK3::new(5.0);
+    let lbp = [0.25, 0.8];
+    assert_family_close(
+        DmgsModel::pdf(&lst, x, &lp),
+        DmgsModel::pdf(&lbase, x, &lbp),
+        "lst pdf",
+    );
+    assert_family_close(
+        DmgsModel::cdf(&lst, x, &lp),
+        DmgsModel::cdf(&lbase, x, &lbp),
+        "lst cdf",
+    );
+    assert_family_close(
+        DmgsModel::quantile(&lst, prob, &lp),
+        DmgsModel::quantile(&lbase, prob, &lbp),
+        "lst quantile",
+    );
+}
