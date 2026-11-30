@@ -944,3 +944,55 @@ are checked at `1e-10` by evaluating the port's GEV quantile at the reference
 Bootstrap output is not in the fixture: the reference resamples through R's
 global RNG and the port through its explicit seeded stream, so it is covered by
 distributional unit tests in `crates/fitdistcp-core/src/optional.rs`.
+
+## 11. R5 reliability testing
+
+Fixture `r5_golden.json` (generator `tools/generate_r5_golden.R`, harness
+`crates/fitdistcp-r/tests/testthat/test-r5-reltest.R`). `reltest` is a Monte
+Carlo routine and the port simulates with base R generators, so it cannot match
+the reference draw for draw. The fixture therefore stores reference-simulated
+training samples (three per model, `nx = 30`; `nx = 50` for `reltest2`) with
+the reference `reltest_predict` quantiles and `reltest_makeep` /
+`reltest_makemaxep` exceedance probabilities at
+`alpha = 0.01, 0.1, 0.5, 0.9, 0.99`, and the port is run on the same samples.
+
+| Constant | Value | Applies to |
+|---|---|---|
+| `R5_CDF_ATOL` | `1e-10` | The port's base-R true CDFs: exceedance of the *reference* quantiles against the reference exceedance (all 36 models, both `reltest2` rows). Measured `<= 5e-15`. |
+| `R5_EP_ATOL` | `1e-3` (absolute, probability scale) | Exceedance of the *port's* ML and CP quantiles, and of `ml_max`, against the reference. Measured maximum `5.5e-4` (`pareto_k2` CP), otherwise `<= 4.5e-4`; analytic models agree to `1e-11`. |
+| variant rows | `1e-3` relative | `unbiasedv` (`norm`) and `pwm` (`gev`) ML-row quantiles. |
+
+Exceedance probability is the quantity `reltest` accumulates, so the tolerance
+is set on that scale: the `q***_cp` quantiles themselves are already held to the
+reference by §1–§10, and a quantile difference only matters here through the
+true CDF.
+
+Exceptions and deviations:
+
+- **`gev_p123`** is checked for shape and finiteness only. Its reference fit
+  is the non-converged optimizer artifact documented in §9.
+- **`pareto_k2` CP.** The reference CP quantile is the closed-form right Haar
+  result; the binding uses the DMGS approximation. At `nx = 30` the quantile
+  differs by up to 8% at `alpha = 0.01`, which is `5.5e-4` in exceedance
+  probability, inside `R5_EP_ATOL`. This is a property of the R2 binding, not
+  of R5.
+- **Reference dispatch that cannot run.** With its own defaults the reference
+  `reltest` fails for `unif` (no default parameters), `pareto_k2` and
+  `pareto_p1k2` (defaults keyed on stale names), `frechet_k1`, `frechet_p2k1`
+  and `gpd_k1` (default vectors shorter than the simulator indexes),
+  `gev_p1k3` (the predict call omits `t`), and `norm_p12`, `lst_p12k3`,
+  `gev_p123` (branches commented out or missing). The generator supplies
+  explicit parameters, and for `gev_p1k3`, `norm_p12`, `gev_p123` calls the
+  underlying reference `q***_cp` routine directly; each case records this in
+  `source`. `lst_p12k3` has no reference routine and is an error in the port.
+- **`reltest2` rows.** The reference fills only rows 3 (`ml`) and 5 (`cp`) of
+  its five method rows; rows 1, 2, 4 stay at a zero prediction. The port
+  reproduces this exactly.
+- **Shape-range rejection.** The reference redraws until a Nelder–Mead fit of
+  the shape lies in `[minxi, maxxi]`; the port uses its own ML fit for the
+  same test. For `gev_p123`, the only model whose shape depends on a
+  predictor, the fitted shape is tested at every training point, as in the
+  reference `rgev_p123_minmax`.
+- **Reference packages.** The generator attaches `extraDistr` last and takes
+  `rinvgamma`/`pinvgamma`/`rinvgauss`/`pinvgauss` from `actuar`, the argument
+  names the reference code uses.
