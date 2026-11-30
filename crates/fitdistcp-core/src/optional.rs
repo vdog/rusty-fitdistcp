@@ -212,6 +212,11 @@ pub fn gev_pwm_params(x: &[f64]) -> [f64; 3] {
         let sigma = l2 * xi / (g * (xi * 2f64.ln()).exp_m1());
         (sigma, w0 + sigma * (1.0 - g) / xi)
     };
+    // PWM estimates exist only for xi < 1; at the boundary (heavily tied
+    // samples) Gamma(1 - xi) has a pole and the scale is not positive.
+    if !(sigma.is_finite() && sigma > 0.0 && mu.is_finite()) {
+        return [f64::NAN; 3];
+    }
     [mu, sigma, xi]
 }
 
@@ -355,6 +360,21 @@ mod tests {
         (0..n)
             .map(|_| DmgsModel::quantile(&GenExtreme, rng.uniform(), params))
             .collect()
+    }
+
+    #[test]
+    fn pwm_rejects_boundary_shape_and_bootstrap_skips_non_finite() {
+        // (0, 0, 1) puts the moment ratio at 2, i.e. xi = 1.
+        assert!(gev_pwm_params(&[0.0, 0.0, 1.0]).iter().all(|v| v.is_nan()));
+        let y = [1.0, f64::NAN, 2.0, 3.0];
+        let rows = bootstrap(&crate::models::Normal, &y, &[0.0, 1.0], 20, 7);
+        let idx = bootstrap_indices(y.len(), 20, 7);
+        for (row, ix) in rows.iter().zip(&idx) {
+            if ix.contains(&1) {
+                assert!(row.iter().all(|v| v.is_nan()));
+            }
+        }
+        assert!(idx.iter().any(|ix| ix.contains(&1)));
     }
 
     #[test]
