@@ -990,7 +990,9 @@ Exceptions and deviations:
   reproduces this exactly.
 - **Shape-range rejection.** The reference redraws until a Nelder–Mead fit of
   the shape lies in `[minxi, maxxi]`; the port uses its own ML fit for the
-  same test.
+  same test. For `gev_p123`, the only model whose shape depends on a
+  predictor, the fitted shape is tested at every training point, as in the
+  reference `rgev_p123_minmax`.
 - **Reference packages.** The generator attaches `extraDistr` last and takes
   `rinvgamma`/`pinvgamma`/`rinvgauss`/`pinvgauss` from `actuar`, the argument
   names the reference code uses.

@@ -123,12 +123,13 @@ rt_rinvgauss <- function(n, mean, shape) {
   ifelse(stats::runif(n) <= mean / (mean + x), x, mean^2 / x)
 }
 
-# Redraw until the fitted shape lies in [minxi, maxxi] (reference `*_minmax`).
+# Redraw until the fitted shape, at every point `xihat` returns, lies in
+# [minxi, maxxi] (reference `*_minmax`).
 reltest_minmax <- function(draw, xihat, minxi, maxxi) {
   for (i in seq_len(1000L)) {
     xx <- draw()
     xi <- tryCatch(xihat(xx), error = function(e) NA_real_)
-    if (is.finite(xi) && xi >= minxi && xi <= maxxi) return(xx)
+    if (all(is.finite(xi)) && all(xi >= minxi) && all(xi <= maxxi)) return(xx)
   }
   stop("reltest: no sample with fitted shape in [minxi, maxxi] after 1000 draws",
        call. = FALSE)
@@ -206,7 +207,7 @@ reltest_simulate <- function(model = "exp", nx = 20, tt, tt1, tt2, tt3, params,
       function(xx) {
         par <- qgev_p123_cp(xx, tt1, tt2, tt3, n01 = n0, n02 = n0, n03 = n0,
                             p = 0.5)$ml_params
-        par[5] + par[6] * tt3[n0]
+        par[5] + par[6] * tt3
       }, minxi, maxxi
     ),
     stop("unknown reltest model: ", model, call. = FALSE)
@@ -224,6 +225,8 @@ reltest_simulate <- function(model = "exp", nx = 20, tt, tt1, tt2, tt3, params,
 #' @param unbiasedv logical: use the unbiased-variance normal instead of
 #'   maximum likelihood (model `norm`).
 #' @param pwm logical: use PWM instead of maximum likelihood (model `gev`).
+#' @param minxi,maxxi accepted for reference compatibility; the shape limits
+#'   are applied when the training data are simulated.
 #' @inheritParams reltest_simulate
 #' @return List with `pred` (methods by probabilities) and `ml_max`.
 #' @keywords internal

@@ -49,7 +49,8 @@ maximum likelihood (model \code{norm}).}
 
 \item{pwm}{logical: use PWM instead of maximum likelihood (model \code{gev}).}
 
-\item{minxi, maxxi}{limits on the fitted EVT shape parameter.}
+\item{minxi, maxxi}{accepted for reference compatibility; the shape limits
+are applied when the training data are simulated.}
 }
 \value{
 List with \code{pred} (methods by probabilities) and \code{ml_max}.

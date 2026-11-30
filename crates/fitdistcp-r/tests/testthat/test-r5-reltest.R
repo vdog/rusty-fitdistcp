@@ -125,6 +125,21 @@ test_that("simulators draw from the distributions the exceedances use", {
   }
 })
 
+test_that("gev_p123 shape limits hold at every training point", {
+  set.seed(7)
+  nx <- 30
+  tt <- (1:nx) / nx - mean((1:nx) / nx)
+  for (i in 1:5) {
+    xx <- reltest_simulate("gev_p123", nx, tt1 = tt, tt2 = tt, tt3 = tt,
+                           params = c(0, 1, 0, 0.01, 0.1, 0),
+                           minxi = -0.3, maxxi = 0.3)
+    par <- qgev_p123_cp(xx, tt, tt, tt, n01 = nx, n02 = nx, n03 = nx,
+                        p = 0.5)$ml_params
+    xi <- par[5] + par[6] * tt
+    expect_true(all(xi >= -0.3 & xi <= 0.3))
+  }
+})
+
 test_that("minxi and maxxi bound the fitted shape of the training data", {
   set.seed(11)
   for (i in 1:5) {
