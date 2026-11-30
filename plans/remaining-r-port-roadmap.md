@@ -1,6 +1,6 @@
 # Remaining R Port — Roadmap
 
-Status: **in progress** — R1 done, R2 done (merged in PR #14; two golden exceptions documented as reference-optimizer artifacts in `tests/golden/TOLERANCE.md` §9), R3 done (§5.4), R4 done (§6), R5 done (§7.4), R6 not started.
+Status: **done** — R1 done, R2 done (merged in PR #14; two golden exceptions documented as reference-optimizer artifacts in `tests/golden/TOLERANCE.md` §9), R3 done (§5.4), R4 done (§6), R5 done (§7.4), R6 done (§8.1).
 
 | Phase | State |
 |---|---|
@@ -9,7 +9,7 @@ Status: **in progress** — R1 done, R2 done (merged in PR #14; two golden excep
 | R3 — optional outputs | **done** (§5.4) |
 | R4 — model selection | **done** (§6) |
 | R5 — reliability testing | **done** (§7.4) |
-| R6 — extras | not started |
+| R6 — extras | **done** (§8.1) |
  This document is the single source of truth for the
 work that remains to reach feature parity with the reference R package
 (`fitdistcp` v0.2.3, vendored read-only at `tools/fitdistcp-ref/`).
@@ -455,6 +455,33 @@ Deviations from §7.1–§7.2, all recorded in `TOLERANCE.md` §11:
   "not implemented", matching the reference's behaviour, and mark the phase
   experimental.
 
+### 8.1 R6 status
+
+Landed in `crates/fitdistcp-r/` (`R/man.R`, `R/manf.R`, `R/manr.R`,
+`R/example_data.R`, `R/ppm.R`, `data/*.rda`); fixture
+`tests/golden/r6_golden.json` (generator `tools/generate_r6_golden.R`), tests
+in `crates/fitdistcp-r/tests/testthat/test-r6-extras.R`, and a reference
+comparison in `tools/check_r6_against_reference.R`.
+
+- [x] **Plotting**: the QQ panels of the four `ms_*` functions (R4) and
+      `testppm_plot` / `reltest2_plot` (R5) emit the same graphics as the
+      reference for the same inputs (compared as uncompressed PDF streams).
+- [x] **Manual helpers**: `man`, `manf` and the 16 `man*` helpers of
+      `008_manr.R`, with the reference signatures; the generated `.Rd` pages
+      equal the reference pages.
+- [x] **Example data**: all 61 `data/*.rda` files, byte-identical to the
+      reference, documented as in `200_example_data.R`; `LazyData: true`.
+- [x] **`ppm`**: the nine functions of `300_ppm_temporary.R`, exported and
+      documented as experimental.
+
+Deviations:
+
+- **`ppm` raises an error.** The reference bodies are empty and return `NULL`;
+  the port raises "not implemented" (as this section asks) so a call cannot be
+  mistaken for a result.
+- **`man.Rd` documents `weighttype`.** The reference source `006_man.R`
+  documents it but the committed reference `man.Rd` is stale and omits it.
+
 ## 9. Dependency graph
 
 R3 runs in parallel with R2: bootstrap and PWM are generic over the existing
@@ -504,7 +531,7 @@ Update this table as each phase lands.
 | Model selection | 4 functions | done | R4 done | R only |
 | `reltest` | 37 models | 36 (`lst_p12k3` is disabled in the reference) | R5 done | R only |
 | `reltest2` | 3 models | done | R5 done | R only |
-| Plots | 3 routines | `testppm_plot`, `reltest2_plot` | R5 done / R6 | R only |
-| Manual helpers | 3 blocks | none | R6 | R only |
-| Example data | 60+ datasets | none | R6 | R only |
-| `ppm` | stubs | none | R6 | R only |
+| Plots | 3 routines | done (`ms_*` QQ panels, `testppm_plot`, `reltest2_plot`) | R6 done | R only |
+| Manual helpers | 3 blocks | done | R6 done | R only |
+| Example data | 60+ datasets | done (61) | R6 done | R only |
+| `ppm` | stubs | done (raise "not implemented") | R6 done | R only |
