@@ -67,7 +67,7 @@ pub fn bootstrap<M: Derivatives>(
             let by: Vec<f64> = index.into_iter().map(|i| y[i]).collect();
             // A non-finite observation leaves the optimizer at its start,
             // which must not be reported as a fit.
-            if by.iter().any(|v| !v.is_finite()) {
+            if by.is_empty() || by.iter().any(|v| !v.is_finite()) {
                 return vec![f64::NAN; model.n_params()];
             }
             // One distinct value cannot identify two or more parameters (no
@@ -522,6 +522,9 @@ mod tests {
             assert_eq!(d.is_nan(), row[0].is_nan());
         }
         assert!(b.bs_pdf[0].is_finite() && b.bs_quantiles[0].is_finite());
+        // No observations: missing rows, not a panic.
+        let rows = bootstrap(&crate::models::Exponential, &[], &[1.0], 3, 5);
+        assert!(rows.len() == 3 && rows.iter().all(|r| r[0].is_nan()));
         // A constant positive sample still has an exponential rate.
         let rows = bootstrap(&crate::models::Exponential, &[2.0, 2.0, 2.0], &[1.0], 5, 5);
         assert!(rows.iter().all(|r| r[0].is_finite()), "{rows:?}");
